@@ -87,9 +87,20 @@ export function deleteComponent(id: number): Promise<void> {
   return request<void>(`/components/${id}/`, { method: 'DELETE' });
 }
 
-export function listStructures(params?: Record<string, string>): Promise<SalaryStructure[]> {
-  const qs = params ? `?${new URLSearchParams(params)}` : '';
-  return request<SalaryStructure[]>(`/salary-structures/${qs}`).then(unwrapList);
+export async function listStructures(params?: Record<string, string>): Promise<SalaryStructure[]> {
+  const structures: SalaryStructure[] = [];
+  let query = params ? `?${new URLSearchParams(params)}` : '';
+  do {
+    const page = await request<SalaryStructure[] | { results: SalaryStructure[]; next: string | null }>(
+      `/salary-structures/${query}`
+    );
+    if (Array.isArray(page)) return page;
+
+    structures.push(...page.results);
+    query = page.next ? new URL(page.next).search : '';
+  } while (query);
+
+  return structures;
 }
 
 export function createStructure(data: Record<string, unknown>): Promise<SalaryStructure> {

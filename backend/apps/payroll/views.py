@@ -229,7 +229,7 @@ class PayrollComponentViewSet(viewsets.ModelViewSet):
 
 
 class SalaryStructureViewSet(viewsets.ModelViewSet):
-    queryset = SalaryStructure.objects.select_related('employee').all()
+    queryset = SalaryStructure.objects.select_related('employee').order_by('-effective_from', '-pk')
     serializer_class = SalaryStructureSerializer
     permission_classes = [SalaryStructurePermission]
     filterset_fields = ['employee', 'is_active', 'effective_from']
