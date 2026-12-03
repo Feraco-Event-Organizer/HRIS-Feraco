@@ -1,9 +1,8 @@
 # Payroll (`apps.payroll`)
 
 Payroll karyawan inhouse: components, salary structures, period processing, the
-Tahap 3a calculation engine (TER PPh 21, pro-rata, unpaid-leave deduction, DTP
-split), and the Tahap 3b December annual true-up (Pasal 17 progressive + biaya
-jabatan + PTKP).
+Tahap 3a calculation engine (TER PPh 21, pro-rata, DTP split), and the Tahap 3b
+December annual true-up (Pasal 17 progressive + biaya jabatan + PTKP).
 Spec source: `PRD_Modul_Payroll_Karyawan_Inhouse.md`.
 
 ## Architecture
@@ -34,7 +33,7 @@ Guards → per-employee window → earnings → deductions → PPh 21 → DTP sp
    `termination_date` clamps the end. Window start > end → no payroll row.
 5. **Earnings** — basic salary, fixed components from the effective `SalaryStructure`,
    MANUAL items (preserved across recalcs), APPROVED reimbursements in the period.
-6. **Deductions** — MANUAL deduction items + unpaid-leave amount + PPh 21 (all SYSTEM).
+6. **Deductions** — MANUAL deduction items + SYSTEM PPh 21.
 7. **Totals** — `gross = basic + fixed + variable + reimbursement`;
    `net = gross − total_deduction`.
 
@@ -92,10 +91,9 @@ of a 30-day month → factor 21/30. Full-month windows stay exactly 1.
 
 ## Unpaid leave
 
-Approved `LeaveRequest` with `leave_type.is_paid=False` overlapping the period → days
-counted per calendar overlap. Deduction = (basic salary + fixed allowances) ÷ 30 × days
-(PO decision), rounded to whole rupiah, emitted as a SYSTEM `UNPAID_LEAVE` item and added
-to `total_deduction`. `unpaid_leave_days` is stored on `Payroll`.
+Calculate and Sync exclude unpaid leave from payroll deductions. Sync removes any
+previous SYSTEM `UNPAID_LEAVE` item from the recalculated period and resets the legacy
+`unpaid_leave_days` field to zero.
 
 ## DTP (Ditanggung Pemerintah) — two stored values
 

@@ -401,24 +401,24 @@ class PayrollCalculateTests(TestCase):
         self.assertEqual(payroll.reimbursement_total, 500000)
         self.assertEqual(payroll.gross_salary, 5500000)
 
-    def test_unpaid_leave_deduction(self):
+    def test_calculate_does_not_deduct_approved_unpaid_leave(self):
         self._structure()
         leave_type = LeaveType.objects.create(name='Cuti Tidak Dibayar', code='UNPAID', is_paid=False)
-        LeaveRequest.objects.create(
+        leave = LeaveRequest.objects.create(
             employee=self.emp, leave_type=leave_type,
             start_date=date(2026, 6, 1), end_date=date(2026, 6, 3),
             total_days=3, status='APPROVED',
         )
-        calculate_period(self.period)
+        response = self.client.post(reverse('payroll-period-calculate', args=[self.period.id]))
+        self.assertEqual(response.status_code, 200, response.content)
         payroll = Payroll.objects.get(period=self.period, employee=self.emp)
-        items = payroll.items.filter(component_code='UNPAID_LEAVE')
-        self.assertEqual(items.count(), 1)
-        # (basic 5.000.000 + fixed 0) / 30 x 3 hari = 500.000
-        self.assertEqual(items.first().amount, 500000)
-        self.assertEqual(payroll.unpaid_leave_days, 3)
-        self.assertEqual(payroll.total_deduction, 500000)
-        self.assertEqual(payroll.net_salary, 4500000)
-        self.assertIn('3 hari', items.first().description)
+        self.assertFalse(payroll.items.filter(component_code='UNPAID_LEAVE').exists())
+        self.assertEqual(payroll.unpaid_leave_days, 0)
+        self.assertEqual(payroll.total_deduction, 0)
+        self.assertEqual(payroll.net_salary, 5000000)
+        self.assertEqual(payroll.transfer_amount, 5000000)
+        leave.refresh_from_db()
+        self.assertEqual(leave.status, 'APPROVED')
 
     def test_snapshot_frozen(self):
         self._structure(comps=[{'code': 'TUNJANGAN', 'name': 'Tunjangan', 'amount': '1000000'}])
@@ -562,6 +562,32 @@ class PayrollRecalculateTests(TestCase):
         res = self.client.post(reverse('payroll-period-recalculate', args=[self.period.id]))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(Payroll.objects.filter(period=self.period).count(), 2)
+
+    def test_sync_removes_legacy_unpaid_leave_deduction(self):
+        payroll = Payroll.objects.get(period=self.period, employee=self.emp1)
+        Payroll.objects.filter(pk=payroll.pk).update(
+            unpaid_leave_days=3, total_deduction=600000,
+            net_salary=4400000, transfer_amount=4400000,
+        )
+        PayrollItem.objects.create(
+            payroll=payroll, component_name='Cuti Tidak Dibayar', component_code='UNPAID_LEAVE',
+            category='DEDUCTION', amount=500000, source='SYSTEM',
+        )
+        advance = PayrollItem.objects.create(
+            payroll=payroll, component_name='Kasbon', component_code='KASBON',
+            category='DEDUCTION', amount=100000, source='MANUAL',
+        )
+
+        response = self.client.post(reverse('payroll-period-recalculate', args=[self.period.id]))
+        self.assertEqual(response.status_code, 200, response.content)
+
+        payroll.refresh_from_db()
+        self.assertFalse(payroll.items.filter(component_code='UNPAID_LEAVE').exists())
+        self.assertTrue(payroll.items.filter(pk=advance.pk).exists())
+        self.assertEqual(payroll.unpaid_leave_days, 0)
+        self.assertEqual(payroll.total_deduction, 100000)
+        self.assertEqual(payroll.net_salary, 4900000)
+        self.assertEqual(payroll.transfer_amount, 4900000)
 
 
 class PayrollManualItemApiTests(TestCase):

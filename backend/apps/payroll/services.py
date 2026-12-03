@@ -5,7 +5,6 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 
-from apps.leaves.models import LeaveRequest
 from apps.personnel.models import Employee
 from apps.reimbursement.models import Reimbursement
 
@@ -20,7 +19,6 @@ from .models import (
 )
 
 ZERO = Decimal('0')
-DAYS_IN_MONTH_DENOM = Decimal('30')  # gaji/30 convention (agreed with PO)
 
 
 def _effective_structure(employee, on_date):
@@ -32,34 +30,6 @@ def _effective_structure(employee, on_date):
     ).filter(
         Q(effective_to__isnull=True) | Q(effective_to__gte=on_date),
     ).order_by('-effective_from').first()
-
-
-def _unpaid_leave_days(employee, period_start, period_end):
-    """Approved unpaid-leave days overlapping the period."""
-    qs = LeaveRequest.objects.filter(
-        employee=employee,
-        status='APPROVED',
-        start_date__lte=period_end,
-        end_date__gte=period_start,
-        leave_type__is_paid=False,
-    )
-    total_days = 0
-    for req in qs:
-        start = max(req.start_date, period_start)
-        end = min(req.end_date, period_end)
-        total_days += (end - start).days + 1
-    return total_days
-
-
-def _unpaid_leave_item(days):
-    return {
-        'code': 'UNPAID_LEAVE',
-        'name': 'Cuti Tidak Dibayar',
-        'category': PayrollComponent.Category.DEDUCTION,
-        'amount': ZERO,
-        'source': PayrollItem.Source.SYSTEM,
-        'description': f'{days} hari cuti tidak dibayar',
-    }
 
 
 def _approved_reimbursements(employee, period_start, period_end):
@@ -265,17 +235,6 @@ def _summarize(employee, period, structure, config, tax_profile):
         reimb_total += amount
         reimb_items.append(item)
 
-    # Unpaid leave: monetary deduction (basic + fixed)/30 x days (PO decision).
-    unpaid_days = _unpaid_leave_days(employee, period_start, period_end)
-    unpaid_items = []
-    if unpaid_days > 0:
-        daily = (basic_full + fixed_total) / DAYS_IN_MONTH_DENOM
-        unpaid_amount = (daily * unpaid_days).quantize(Decimal('1'))
-        deduction_total += unpaid_amount
-        item = _unpaid_leave_item(unpaid_days)
-        item['amount'] = unpaid_amount
-        unpaid_items.append(item)
-
     gross = basic + fixed_total + variable_total + reimb_total
     net = gross - deduction_total
 
@@ -354,7 +313,7 @@ def _summarize(employee, period, structure, config, tax_profile):
         'gross_salary': gross,
         'net_salary': net,
         'pro_rata_factor': pro_rata,
-        'unpaid_leave_days': unpaid_days,
+        'unpaid_leave_days': 0,  # Reset the legacy payroll field on recalculation.
         'ptkp_status_snapshot': ptkp_status,
         'ter_category_snapshot': ter_category,
         'pph_prior_months': pph_prior,
@@ -362,16 +321,15 @@ def _summarize(employee, period, structure, config, tax_profile):
         'is_dtp': is_dtp,
         'transfer_amount': transfer_amount,
         'items': earning_items + fixed_items + manual_items + reimb_items
-        + unpaid_items + ([pph_item] if pph_item else []),
+        + ([pph_item] if pph_item else []),
     }
 
 
 def refresh_payroll_totals(payroll):
     """Recalc totals after HR edits manual items.
 
-    Engine-owned SYSTEM deductions (PPh 21, unpaid leave) are preserved inside
-    total_deduction; the DTP transfer split uses the stored is_dtp flag. A full
-    calculate_period run recomputes everything from scratch.
+    Stored deductions are included in total_deduction. The DTP transfer split
+    uses the stored is_dtp flag. A full calculation rebuilds SYSTEM deductions.
     """
     variable_total = ZERO
     manual_deduction = ZERO
