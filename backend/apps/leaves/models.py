@@ -45,6 +45,9 @@ class LeaveType(models.Model):
         blank=True,
         related_name='+',
     )
+    # Half Day (0.5) selectable for this type. Only meaningful for types that
+    # deduct Cuti Tahunan; Cuti Tahunan itself always supports it.
+    allow_half_day = models.BooleanField(default=False)
     is_paid = models.BooleanField(default=True)
 
     class Meta:

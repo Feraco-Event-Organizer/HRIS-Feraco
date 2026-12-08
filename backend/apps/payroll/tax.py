@@ -2,8 +2,8 @@
 
 Rates come from the TaxConfig/TerBracket tables (PMK 168/2023 data loaded by
 HR) — nothing here is hardcoded. All money math uses Decimal; PPh amounts are
-rounded DOWN to the nearest thousand rupiah (pembulatan ke bawah ribuan
-penuh).
+rounded DOWN to whole rupiah, matching kalkulator.pajak.go.id. Only the annual
+PKP is rounded down to full thousands (UU PPh Pasal 17 ayat (4)).
 
 December true-up (PMK 168/2023 Pasal 15 ayat (1) huruf c, for TER category
 employees): the December withholding is the annual PPh 21 computed on the
@@ -98,12 +98,17 @@ def ter_rate(config, ter_category, bruto):
 
 
 def round_pph(amount):
-    """PPh 21 is rounded DOWN to the nearest thousand rupiah."""
+    """PPh 21 is rounded DOWN to whole rupiah."""
+    return amount.to_integral_value(rounding=ROUND_DOWN)
+
+
+def round_pkp(amount):
+    """Annual PKP is rounded DOWN to full thousands (UU PPh Pasal 17 ayat (4))."""
     return (amount / THOUSAND).to_integral_value(rounding=ROUND_DOWN) * THOUSAND
 
 
 def compute_monthly_pph21(config, ptkp_status, bruto):
-    """Monthly TER PPh 21 (Jan-Nov): bruto x rate, rounded down to 1000s."""
+    """Monthly TER PPh 21 (Jan-Nov): bruto x rate, rounded down to whole rupiah."""
     category = ter_category_for(ptkp_status)
     rate_pct = ter_rate(config, category, bruto)
     pph = bruto * rate_pct / Decimal('100')
@@ -198,8 +203,8 @@ def compute_december_trueup(config, ptkp_status, gross_year, pph_paid_prior,
                             months_worked=None):
     """December PPh 21 = annual true-up − Jan-Nov withholding.
 
-    1. PKP = gross_year − biaya jabatan − PTKP (annual, Pasal 17 base).
-    2. Annual PPh = progressive Pasal 17 over PKP (rounded down to 1000s).
+    1. PKP = gross_year − biaya jabatan − PTKP, rounded down to 1000s.
+    2. Annual PPh = progressive Pasal 17 over PKP (rounded down to whole rupiah).
     3. December amount = annual PPh − sum(PPh 21 Jan-Nov), floored at 0.
 
     Negative results mean the employee overpaid through the TER months
@@ -219,6 +224,7 @@ def compute_december_trueup(config, ptkp_status, gross_year, pph_paid_prior,
     pkp = gross_year - jabatan - ptkp
     if pkp < 0:
         pkp = Decimal('0')
+    pkp = round_pkp(pkp)
     annual = round_pph(annual_pph21(pkp, config))
     december = annual - pph_paid_prior
     if december < 0:

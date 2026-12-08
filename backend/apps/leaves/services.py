@@ -29,8 +29,10 @@ def is_discontinued_leave_type(leave_type):
 
 
 def supports_half_day(leave_type):
-    """Full Day / Half Day selection applies to Cuti Tahunan."""
-    return (leave_type.code or '').upper() == ANNUAL_CODE
+    """Cuti Tahunan always; types deducting its quota when HR enables it."""
+    if (leave_type.code or '').upper() == ANNUAL_CODE:
+        return True
+    return bool(leave_type.allow_half_day and leave_type.deducts_from_id)
 
 
 def format_days(value):

@@ -1119,10 +1119,22 @@ class LeaveQuotaHalfDayAdjustmentTests(TestCase):
     def test_half_day_rules(self):
         # Half day must be one of the picked dates.
         self.assertEqual(self._submit(dates=['2026-09-01'], half_days=['2026-09-02']).status_code, 400)
-        # Half day only for Cuti Tahunan.
+        # Half day is off for categories without the HR setting.
         res = self._submit(leave_type=self.special.id, dates=['2026-09-01'], half_days=['2026-09-01'])
         self.assertEqual(res.status_code, 400)
-        self.assertIn('Cuti Tahunan', str(res.data['half_days']))
+        self.assertIn('tidak tersedia', str(res.data['half_days']))
+
+    def test_half_day_for_category_deducting_annual(self):
+        emergency = LeaveType.objects.create(name='Emergency Leave', code='EMERGENCY', deducts_from=self.annual)
+        payload = {'leave_type': emergency.id, 'dates': ['2026-09-01'], 'half_days': ['2026-09-01']}
+        self.assertEqual(self._submit(**payload).status_code, 400)  # not enabled yet
+        emergency.allow_half_day = True
+        emergency.save()
+        res = self._submit(**payload)
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data['total_days'], 0.5)
+        self._approve(res.data['id'])
+        self.assertEqual(float(get_balance(self.emp, self.annual, 2026).used_days), 0.5)
 
     def test_quota_check_accepts_half_day_within_remaining(self):
         from .services import apply_quota_adjustment
@@ -1578,6 +1590,17 @@ class DeductsFromAnnualSettingTests(TestCase):
         other = LeaveType.objects.create(name='Cuti Besar', code='BIG', kind='LEAVE', default_quota=5)
         self.assertEqual(self._set(self.family, other).status_code, 400)
         self.assertEqual(self._set(self.annual, self.annual).status_code, 400)
+
+    def test_half_day_option_requires_annual_deduction(self):
+        url = f'{self.URL}{self.family.id}/'
+        self.assertEqual(self.api.patch(url, {'allow_half_day': True}, format='json').status_code, 400)
+        self._set(self.family, self.annual)
+        res = self.api.patch(url, {'allow_half_day': True}, format='json')
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertTrue(res.data['allow_half_day'])
+        # Unrelated edits keep it; unticking "potong kuota" turns it off.
+        self.assertTrue(self.api.patch(url, {'min_notice_days': 1}, format='json').data['allow_half_day'])
+        self.assertFalse(self._set(self.family, None).data['allow_half_day'])
 
     def test_create_category_with_checkbox(self):
         res = self.api.post(self.URL, {'name': 'Izin Urusan Bank', 'kind': 'PERMISSION',

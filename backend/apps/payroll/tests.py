@@ -1515,13 +1515,14 @@ class TaxHelperUnitTests(TestCase):
         with self.assertRaises(TaxConfigError):
             ter_category_for('ZZ/9')
 
-    def test_round_pph_down_to_thousand(self):
-        from .tax import round_pph
+    def test_rounding_pph_to_rupiah_and_pkp_to_thousand(self):
+        from .tax import round_pkp, round_pph
         from decimal import Decimal
-        self.assertEqual(round_pph(Decimal('999')), Decimal('0'))
-        self.assertEqual(round_pph(Decimal('4999')), Decimal('4000'))
-        self.assertEqual(round_pph(Decimal('5001')), Decimal('5000'))
-        self.assertEqual(round_pph(Decimal('1999.9')), Decimal('1000'))
+        # kalkulator.pajak.go.id: 1% x 6.676.762 = 66.767
+        self.assertEqual(round_pph(Decimal('6676762') * Decimal('0.01')), Decimal('66767'))
+        self.assertEqual(round_pph(Decimal('1999.9')), Decimal('1999'))
+        self.assertEqual(round_pkp(Decimal('999')), Decimal('0'))
+        self.assertEqual(round_pkp(Decimal('50000999.99')), Decimal('50000000'))
 
 
 class Tahap3cTests(TestCase):

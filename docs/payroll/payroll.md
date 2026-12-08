@@ -50,7 +50,7 @@ deductions (kasbon etc.) reduce the taxable base, monthly and in the annual true
   (reimbursements are excluded — code prefix `REIMBURSEMENT_`).
 - Monthly PPh 21 = taxable base × TER `rate_pct` of the matching `TerBracket`
   (`bruto_lower ≤ base`, `bruto_upper` NULL = open top), rounded **down** to the nearest
-  thousand rupiah (`round_pph`).
+  whole rupiah (`round_pph`), matching kalkulator.pajak.go.id.
 - Result stored as a SYSTEM `PayrollItem` with `component_code='PPh21'` plus
   `ptkp_status_snapshot` / `ter_category_snapshot` on `Payroll`.
 
@@ -73,6 +73,7 @@ PPh Desember  = PPh setahun − Σ PPh 21 yang sudah dipotong bulan-bulan sebelu
   (`months_worked` sums each period's `pro_rata_factor`, so join/termination prorations
   count fractionally), annual cap Rp6.000.000.
 - **PTKP tahunan** — statutory table since 2016 (TK/0 54jt … K/3 72jt), PRD 2.3.
+- **Pembulatan** — PKP setahun dibulatkan ke bawah ke ribuan penuh (`round_pkp`, UU PPh Pasal 17 ayat (4)); PPh-nya ke rupiah penuh.
 - **Pasal 17 layers** — statutory defaults 60jt/250jt/500jt/5M at 5/15/25/30/35%, used at
   cost index 0 (no indexing). Overridable per tax year via `TaxConfig.annual_layer_limits`
   or `AnnualTaxBracket` rows (layer_order 1–5); absent layers fall back to the defaults.

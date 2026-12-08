@@ -25,7 +25,8 @@ const EMPTY: NewLeaveType = {
   requires_attachment: false,
   is_paid: true,
   description: '',
-  deducts_from: null
+  deducts_from: null,
+  allow_half_day: false
 };
 
 /**
@@ -116,6 +117,18 @@ export function LeaveCategoryManager({
     }
   }
 
+  async function toggleHalfDay(t: LeaveType, checked: boolean) {
+    setBusy(t.id);
+    try {
+      replace(await updateLeaveType(t.id, { allow_half_day: checked }));
+      toast.success(checked ? `${t.name} sekarang bisa half day.` : `${t.name} tidak lagi bisa half day.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal menyimpan.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function activate(t: LeaveType) {
     setBusy(t.id);
     try {
@@ -158,8 +171,8 @@ export function LeaveCategoryManager({
         <div>
           <CardTitle>Kategori Izin & Cuti</CardTitle>
           <CardDescription>
-            Tambah atau hapus kategori, pilih kategori yang memotong kuota Cuti Tahunan, dan atur minimal pengajuan
-            (mis. 7 = paling lambat H-7; 0 = tanpa batas).
+            Tambah atau hapus kategori, pilih kategori yang memotong kuota Cuti Tahunan (dan boleh half day atau
+            tidak), dan atur minimal pengajuan (mis. 7 = paling lambat H-7; 0 = tanpa batas).
           </CardDescription>
         </div>
         {!adding && (
@@ -237,9 +250,25 @@ export function LeaveCategoryManager({
                   <input
                     type='checkbox'
                     checked={form.deducts_from === annual.id}
-                    onChange={(e) => setForm((f) => ({ ...f, deducts_from: e.target.checked ? annual.id : null }))}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        deducts_from: e.target.checked ? annual.id : null,
+                        allow_half_day: e.target.checked && f.allow_half_day
+                      }))
+                    }
                   />
                   Potong kuota {annual.name}
+                </label>
+              )}
+              {annual && form.deducts_from === annual.id && (
+                <label className='flex items-center gap-2'>
+                  <input
+                    type='checkbox'
+                    checked={form.allow_half_day}
+                    onChange={(e) => setForm((f) => ({ ...f, allow_half_day: e.target.checked }))}
+                  />
+                  Boleh half day
                 </label>
               )}
               <div className='ml-auto flex gap-2'>
@@ -277,6 +306,7 @@ export function LeaveCategoryManager({
                 <TableHead>Jenis</TableHead>
                 <TableHead>Aturan Pengajuan</TableHead>
                 <TableHead className='text-center'>Potong Kuota Cuti Tahunan</TableHead>
+                <TableHead className='text-center'>Boleh Half Day</TableHead>
                 <TableHead>Minimal Pengajuan (hari)</TableHead>
                 <TableHead className='pr-4 text-right'>Aksi</TableHead>
               </TableRow>
@@ -315,6 +345,23 @@ export function LeaveCategoryManager({
                         />
                       ) : (
                         <span className='text-muted-foreground text-xs'>Kuota utama</span>
+                      )}
+                    </TableCell>
+                    <TableCell className='text-center'>
+                      {t.code === 'ANNUAL' ? (
+                        <span className='text-muted-foreground text-xs'>Selalu bisa</span>
+                      ) : t.deducts_from ? (
+                        <input
+                          type='checkbox'
+                          className='size-4 cursor-pointer align-middle'
+                          checked={t.allow_half_day}
+                          disabled={!t.is_active || busy === t.id}
+                          onChange={(e) => toggleHalfDay(t, e.target.checked)}
+                          aria-label={`${t.name} boleh half day`}
+                          title={`Bila dicentang, karyawan bisa memilih half day (0,5 hari) untuk ${t.name}`}
+                        />
+                      ) : (
+                        <span className='text-muted-foreground text-xs'>-</span>
                       )}
                     </TableCell>
                     <TableCell>
@@ -357,7 +404,7 @@ export function LeaveCategoryManager({
               })}
               {visible.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className='text-muted-foreground py-8 text-center'>
+                  <TableCell colSpan={7} className='text-muted-foreground py-8 text-center'>
                     Belum ada kategori.
                   </TableCell>
                 </TableRow>

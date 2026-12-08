@@ -43,7 +43,7 @@ class LeaveTypeSerializer(serializers.ModelSerializer):
         fields = (
             'id', 'name', 'code', 'kind', 'is_active', 'default_quota',
             'max_days_per_request', 'min_tenure_months', 'max_days_without_attachment',
-            'carry_forward_max', 'deducts_from', 'is_paid',
+            'carry_forward_max', 'deducts_from', 'allow_half_day', 'is_paid',
             'requires_attachment', 'description', 'min_notice_days',
         )
         read_only_fields = ('id',)
@@ -70,6 +70,17 @@ class LeaveTypeSerializer(serializers.ModelSerializer):
         if self.instance is not None and self.instance.pk == value.pk:
             raise serializers.ValidationError('Cuti Tahunan tidak bisa memotong kuotanya sendiri.')
         return value
+
+    def validate(self, attrs):
+        """Half Day is an option of "potong kuota Cuti Tahunan": off without it."""
+        deducts_from = attrs.get('deducts_from', getattr(self.instance, 'deducts_from', None))
+        if deducts_from is None:
+            if attrs.get('allow_half_day'):
+                raise serializers.ValidationError(
+                    {'allow_half_day': 'Half Day hanya bisa diaktifkan untuk kategori yang memotong kuota Cuti Tahunan.'}
+                )
+            attrs['allow_half_day'] = False
+        return attrs
 
     def validate_name(self, value):
         value = (value or '').strip()
@@ -181,7 +192,7 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
     # Individually picked days (e.g. 01, 02, 05 Sep). Optional: legacy clients
     # may still send start_date/end_date (inclusive range).
     dates = serializers.ListField(child=serializers.DateField(), write_only=True, required=False, allow_empty=False)
-    # Subset of `dates` taken as Half Day (0.5) — Cuti Tahunan only.
+    # Subset of `dates` taken as Half Day (0.5) — see `supports_half_day`.
     half_days = serializers.ListField(child=serializers.DateField(), write_only=True, required=False)
     total_days = _days_field(read_only=True)
     leave_dates = serializers.SerializerMethodField()
@@ -297,7 +308,7 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
                 )})
             if half and leave_type is not None and not supports_half_day(leave_type):
                 raise serializers.ValidationError(
-                    {'half_days': f'Half Day hanya tersedia untuk Cuti Tahunan, bukan "{leave_type.name}".'}
+                    {'half_days': f'Half Day tidak tersedia untuk kategori "{leave_type.name}".'}
                 )
 
         # Inactive/discontinued types (e.g. Cuti Tanpa Gaji) never accept new requests.

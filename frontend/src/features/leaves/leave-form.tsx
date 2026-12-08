@@ -96,7 +96,7 @@ export function LeaveForm({ redirectTo = '/dashboard/leave' }: { redirectTo?: st
   });
   // Individually picked leave days (non-consecutive allowed).
   const [dates, setDates] = useState<string[]>([]);
-  // Days taken as Half Day (0,5) — Cuti Tahunan only.
+  // Days taken as Half Day (0,5), for categories that allow it.
   const [halfDays, setHalfDays] = useState<string[]>([]);
   const [myBalances, setMyBalances] = useState<MyBalance[]>([]);
   const now = new Date();
@@ -198,8 +198,9 @@ export function LeaveForm({ redirectTo = '/dashboard/leave' }: { redirectTo?: st
     // Only re-check when the rule changes (category switch), not on each pick.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [earliestIso]);
-  // Full Day / Half Day applies to Cuti Tahunan.
-  const halfDayAllowed = selectedType?.code === 'ANNUAL';
+  // Cuti Tahunan always; categories deducting its quota when HR enables it.
+  const halfDayAllowed =
+    selectedType?.code === 'ANNUAL' || (!!selectedType?.deducts_from && selectedType.allow_half_day);
   const effectiveHalf = halfDayAllowed ? halfDays.filter((d) => dates.includes(d)) : [];
   const totalDays = dates.length - effectiveHalf.length * 0.5;
   const quotaTypeId = selectedType ? (selectedType.deducts_from ?? selectedType.id) : null;
