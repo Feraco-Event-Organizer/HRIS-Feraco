@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 
 from apps.audit.services import log_event
@@ -34,7 +35,7 @@ from .serializers import (
     TaxConfigSerializer,
     TerBracketSerializer,
 )
-from .services import ZERO, calculate_period, payroll_eligibility, recalculate_period, refresh_payroll_totals
+from .services import ZERO, apply_manual_change, calculate_period, payroll_eligibility, recalculate_period
 from .exports import build_payslip_pdf, build_recap_xlsx
 from .exports import build_payslip_pdf, build_recap_xlsx
 
@@ -682,20 +683,24 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
         except Exception:
             return Response({'detail': 'Amount tidak valid.'}, status=400)
 
-        item, created = PayrollItem.objects.update_or_create(
-            payroll=payroll,
-            payroll_component=component,
-            source=PayrollItem.Source.MANUAL,
-            defaults={
-                'component_name': component.name,
-                'component_code': component.code,
-                'category': component.category,
-                'amount': amount,
-                'description': description,
-            },
-        )
+        try:
+            with transaction.atomic():
+                PayrollItem.objects.update_or_create(
+                    payroll=payroll,
+                    payroll_component=component,
+                    source=PayrollItem.Source.MANUAL,
+                    defaults={
+                        'component_name': component.name,
+                        'component_code': component.code,
+                        'category': component.category,
+                        'amount': amount,
+                        'description': description,
+                    },
+                )
+                apply_manual_change(Payroll.objects.get(pk=payroll.pk))
+        except DjangoValidationError as exc:
+            return Response({'detail': ' '.join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
         payroll = Payroll.objects.prefetch_related('items').get(pk=payroll.pk)
-        payroll = refresh_payroll_totals(payroll)
         log_event(
             request,
             'payroll_manual_item',
@@ -716,13 +721,17 @@ class PayrollViewSet(viewsets.ReadOnlyModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         code = request.data.get('component_code') or request.data.get('code')
-        PayrollItem.objects.filter(
-            payroll=payroll,
-            component_code=code,
-            source=PayrollItem.Source.MANUAL,
-        ).delete()
+        try:
+            with transaction.atomic():
+                PayrollItem.objects.filter(
+                    payroll=payroll,
+                    component_code=code,
+                    source=PayrollItem.Source.MANUAL,
+                ).delete()
+                apply_manual_change(Payroll.objects.get(pk=payroll.pk))
+        except DjangoValidationError as exc:
+            return Response({'detail': ' '.join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
         payroll = Payroll.objects.prefetch_related('items').get(pk=payroll.pk)
-        refresh_payroll_totals(payroll)
         return Response(PayrollSerializer(payroll).data)
 
     @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])

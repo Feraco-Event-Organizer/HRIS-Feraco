@@ -38,6 +38,9 @@ Guards → per-employee window → earnings → deductions → PPh 21 → DTP sp
    `net = gross − total_deduction`.
 
 MANUAL items survive recalculation; only SYSTEM items are deleted/recreated.
+Adding/removing a MANUAL item while CALCULATED/REVIEW re-runs the engine for that
+employee, so PPh 21 follows the accumulated total. By HR decision (Dec 2026) MANUAL
+deductions (kasbon etc.) reduce the taxable base, monthly and in the annual true-up. Imported and APPROVED/PAID periods only refresh totals.
 
 ## TER / PPh 21 (monthly, Jan–Nov)
 

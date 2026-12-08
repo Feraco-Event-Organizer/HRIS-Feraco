@@ -1378,6 +1378,11 @@ function PayrollBreakdown({
                                 </Button>
                               </>
                             )}
+                            {period.source !== 'IMPORT' && ['CALCULATED', 'REVIEW'].includes(period.status) && (
+                              <span className='text-muted-foreground text-xs'>
+                                PPh 21 dihitung ulang otomatis dari total setelah fee dan potongan.
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>

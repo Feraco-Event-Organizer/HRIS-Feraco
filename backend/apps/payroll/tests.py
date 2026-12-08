@@ -708,6 +708,72 @@ class PayrollManualItemApiTests(TestCase):
         self.assertEqual(summary['total_thp'], 4900000)
 
 
+class ManualItemTaxTests(TestCase):
+    """PPh 21 follows the accumulated earnings as HR adds/removes fees."""
+
+    def setUp(self):
+        self.client.force_login(make_user('ADMIN', 'admin@test.com'))
+        make_tax_config(rate='1')
+        self.emp = Employee.objects.create(employee_id='E001', full_name='John', employment_status='ACTIVE')
+        SalaryStructure.objects.create(employee=self.emp, effective_from=date(2026, 1, 1), basic_salary=5000000)
+        PayrollComponent.objects.create(
+            code='FEE', name='Fee Event', category='EARNING_VARIABLE', calculation_type='VARIABLE')
+        self.period = make_month_period(6)
+        calculate_period(self.period)
+        self._status('CALCULATED')
+        self.payroll = Payroll.objects.get(period=self.period)
+
+    def _status(self, value):
+        PayrollPeriod.objects.filter(pk=self.period.pk).update(status=value)
+
+    def _post(self, action, **data):
+        return self.client.post(reverse(f'payroll-{action}', args=[self.payroll.id]), data, content_type='application/json')
+
+    def _pph(self):
+        return self.payroll.items.get(component_code='PPh21').amount
+
+    def test_fee_is_taxed_without_sync(self):
+        self.assertEqual(self._pph(), 50000)
+        res = self._post('manual-item', component_code='FEE', amount=2000000)
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self._pph(), 70000)
+        self.payroll.refresh_from_db()
+        self.assertEqual(self.payroll.gross_salary, 7000000)
+        self.assertEqual(self.payroll.net_salary, 6930000)
+        self.assertEqual(self._post('remove-manual-item', component_code='FEE').status_code, 200)
+        self.assertEqual(self._pph(), 50000)
+
+    def test_kasbon_reduces_total_before_tax(self):
+        PayrollComponent.objects.create(
+            code='LOAN', name='Kasbon', category='DEDUCTION', calculation_type='FIXED_AMOUNT')
+        self._post('manual-item', component_code='FEE', amount=2000000)
+        self._post('manual-item', component_code='LOAN', amount=1000000)
+        self.assertEqual(self._pph(), 60000)  # 1% x (5jt + 2jt - 1jt)
+        self.payroll.refresh_from_db()
+        self.assertEqual(self.payroll.gross_salary, 7000000)
+        self.assertEqual(self.payroll.net_salary, 5940000)  # kasbon deducted once
+        gross, _ = _annual_taxable_earnings(self.emp, 2026, make_month_period(12), Decimal('5000000'), Decimal('1'))
+        self.assertEqual(gross, 11000000)
+        self._post('manual-item', component_code='LOAN', amount=9000000)
+        self.assertFalse(self.payroll.items.filter(component_code='PPh21').exists())
+
+    def test_approved_period_keeps_pph(self):
+        self._status('APPROVED')
+        self._post('manual-item', component_code='FEE', amount=2000000)
+        self.assertEqual(self._pph(), 50000)
+
+    def test_failed_recalculation_saves_nothing(self):
+        SalaryStructure.objects.all().delete()
+        res = self._post('manual-item', component_code='FEE', amount=2000000)
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(self.payroll.items.filter(component_code='FEE').exists())
+
+    def test_annual_base_includes_fees_of_prior_months(self):
+        self._post('manual-item', component_code='FEE', amount=2000000)
+        gross, _ = _annual_taxable_earnings(self.emp, 2026, make_month_period(12), Decimal('5000000'), Decimal('1'))
+        self.assertEqual(gross, 12000000)
+
+
 class ManagementPayrollScopeTests(TestCase):
     """MANAGEMENT sees ONLY their own payroll slips (never reports/others)."""
 

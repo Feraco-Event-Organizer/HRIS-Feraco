@@ -99,15 +99,25 @@ def _pro_rata_factor(window, period_start, period_end):
     return min(paid_days / days_in_month, Decimal('1'))
 
 
+def _reduces_tax_base(item):
+    """Company rule (HR, Dec 2026): manual deductions (kasbon etc.) are taken
+    off the month's total before PPh 21. A manual PPh21 line is the tax itself."""
+    return (
+        item.source == PayrollItem.Source.MANUAL
+        and item.category == PayrollComponent.Category.DEDUCTION
+        and item.component_code != 'PPh21'
+    )
+
+
 def _annual_taxable_earnings(employee, year, current_period, current_gross,
                              current_pro_rata):
     """PPh 21 taxable gross for the full tax year + months worked (3b).
 
     Per calculated period of `year` (excluding the December period currently
     being recalculated): basic salary (stored on the Payroll row, not as an
-    item) plus every SYSTEM taxable earning item (fixed/variable). Manual
-    earnings are already covered by SYSTEM regeneration — they exist as rows
-    too, but only SYSTEM rows are summed to mirror the monthly TER base.
+    item) plus every SYSTEM/MANUAL taxable earning item (fixed/variable), so
+    commissions and event fees count just like in the monthly TER base, less
+    the manual deductions (see _reduces_tax_base), never below 0 per month.
     Reimbursements stay excluded (code prefix / is_taxable=False).
 
     months_worked counts paid employment fractions of a month (pro-rata
@@ -125,9 +135,12 @@ def _annual_taxable_earnings(employee, year, current_period, current_gross,
     gross_year = ZERO
     months_worked = ZERO
     for payroll in payrolls:
-        gross_year += payroll.basic_salary
+        month_total = payroll.basic_salary
         for it in payroll.items.all():
-            if it.source != PayrollItem.Source.SYSTEM:
+            if _reduces_tax_base(it):
+                month_total -= it.amount
+                continue
+            if it.source not in (PayrollItem.Source.SYSTEM, PayrollItem.Source.MANUAL):
                 continue
             if it.component_code == 'BASIC':
                 continue  # basic_salary already added from the Payroll row
@@ -141,7 +154,8 @@ def _annual_taxable_earnings(employee, year, current_period, current_gross,
                 continue
             if comp is None and not tax_mod.is_taxable_code(it.component_code):
                 continue
-            gross_year += it.amount
+            month_total += it.amount
+        gross_year += max(month_total, ZERO)
         months_worked += payroll.pro_rata_factor
     # The current (December) month contributes its own taxable earnings and
     # its pro-rata factor to the annual figures.
@@ -213,12 +227,15 @@ def _summarize(employee, period, structure, config, tax_profile):
     manual_items = []
     variable_total = ZERO
     deduction_total = ZERO
+    pre_tax_deduction = ZERO
     for it in PayrollItem.objects.filter(
         payroll__period=period, payroll__employee=employee,
         source=PayrollItem.Source.MANUAL,
     ):
         if it.category == PayrollComponent.Category.DEDUCTION:
             deduction_total += it.amount
+            if _reduces_tax_base(it):
+                pre_tax_deduction += it.amount
         else:
             variable_total += it.amount
         manual_items.append({
@@ -254,7 +271,7 @@ def _summarize(employee, period, structure, config, tax_profile):
         taxable_fixed = sum(
             (it['amount'] for it in fixed_items if it.get('is_taxable', True)), ZERO,
         )
-        taxable_earnings = basic + taxable_fixed + variable_total
+        taxable_earnings = max(basic + taxable_fixed + variable_total - pre_tax_deduction, ZERO)
         if is_final_period:
             # Tahap 3b: final month = annual progressive true-up (Pasal 17)
             # minus the PPh 21 actually withheld in prior months of the year.
@@ -447,6 +464,67 @@ def recalculate_period(period):
     return _run_calculation(period)
 
 
+def _calculate_employee(period, employee, config):
+    """Run the engine for one employee: MANUAL items kept, SYSTEM items rebuilt."""
+    structure = _effective_structure(employee, period.period_start)
+    tax_profile = EmployeeTaxProfile.objects.filter(employee=employee).first()
+    data = _summarize(employee, period, structure, config, tax_profile)
+    if data is None:
+        return None  # not payable in this window (e.g. ended before period)
+
+    existing = period.payrolls.filter(employee=employee)
+    if existing.exists():
+        payroll = existing.first()
+        for fld in ('basic_salary', 'total_fixed_earning', 'total_variable_earning',
+                    'total_deduction', 'reimbursement_total', 'gross_salary', 'net_salary',
+                    'pro_rata_factor', 'unpaid_leave_days', 'ptkp_status_snapshot',
+                    'ter_category_snapshot', 'pph_prior_months', 'pph_annual',
+                    'is_dtp', 'transfer_amount'):
+            setattr(payroll, fld, data[fld])
+        payroll.save()
+    else:
+        payroll = Payroll.objects.create(period=period, employee=employee, **{
+            k: v for k, v in data.items() if k != 'items'
+        })
+
+    # Replace only SYSTEM items.
+    payroll.items.filter(source=PayrollItem.Source.SYSTEM).delete()
+    for item in data['items']:
+        if item['source'] == PayrollItem.Source.MANUAL:
+            continue  # already persisted
+        PayrollItem.objects.create(
+            payroll=payroll,
+            payroll_component=_component_available(item['code']),
+            component_name=item['name'], component_code=item['code'],
+            category=item['category'], amount=item['amount'],
+            source=item['source'], description=item.get('description', ''),
+        )
+    return payroll
+
+
+def apply_manual_change(payroll):
+    """Update a payroll after HR adds/removes a manual item.
+
+    While the period is still being worked on (CALCULATED/REVIEW) PPh 21 is
+    recomputed from the accumulated total. Imported periods keep HR's own
+    PPh, and APPROVED/PAID periods keep the PPh that was already approved.
+    """
+    period = payroll.period
+    if period.source == PayrollPeriod.Source.IMPORT or period.status not in RECALC_ALLOWED_STATUSES:
+        return refresh_payroll_totals(payroll)
+    if _effective_structure(payroll.employee, period.period_start) is None:
+        raise ValidationError('Struktur gaji karyawan ini tidak aktif di periode ini. Perbaiki struktur gaji dulu.')
+    try:
+        config = tax_mod.get_active_config(period.period_year)
+    except tax_mod.TaxConfigError as exc:
+        raise ValidationError(str(exc))
+    with transaction.atomic():
+        updated = _calculate_employee(period, payroll.employee, config)
+    if updated is None:
+        raise ValidationError('Karyawan ini tidak memiliki masa kerja di periode ini.')
+    return updated
+
+
 def _run_calculation(period):
     """Shared calculation body (no status guard). See calculate_period."""
     try:
@@ -458,39 +536,7 @@ def _run_calculation(period):
         # Eligible only: payable window + salary structure effective at period
         # start. Employees without a structure are skipped (no Rp0 rows).
         for employee in _eligible_employees(period):
-            structure = _effective_structure(employee, period.period_start)
-            tax_profile = EmployeeTaxProfile.objects.filter(employee=employee).first()
-            data = _summarize(employee, period, structure, config, tax_profile)
-            if data is None:
-                continue  # not payable in this window (e.g. ended before period)
-
-            existing = period.payrolls.filter(employee=employee)
-            if existing.exists():
-                payroll = existing.first()
-                for fld in ('basic_salary', 'total_fixed_earning', 'total_variable_earning',
-                            'total_deduction', 'reimbursement_total', 'gross_salary', 'net_salary',
-                            'pro_rata_factor', 'unpaid_leave_days', 'ptkp_status_snapshot',
-                            'ter_category_snapshot', 'pph_prior_months', 'pph_annual',
-                            'is_dtp', 'transfer_amount'):
-                    setattr(payroll, fld, data[fld])
-                payroll.save()
-            else:
-                payroll = Payroll.objects.create(period=period, employee=employee, **{
-                    k: v for k, v in data.items() if k != 'items'
-                })
-
-            # Replace only SYSTEM items.
-            payroll.items.filter(source=PayrollItem.Source.SYSTEM).delete()
-            for item in data['items']:
-                if item['source'] == PayrollItem.Source.MANUAL:
-                    continue  # already persisted
-                PayrollItem.objects.create(
-                    payroll=payroll,
-                    payroll_component=_component_available(item['code']),
-                    component_name=item['name'], component_code=item['code'],
-                    category=item['category'], amount=item['amount'],
-                    source=item['source'], description=item.get('description', ''),
-                )
+            _calculate_employee(period, employee, config)
         # Drop stale rows for employees who lost eligibility (structure
         # removed/expired) between recalculations.
         period.payrolls.exclude(employee_id__in=[
