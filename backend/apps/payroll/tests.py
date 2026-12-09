@@ -1735,6 +1735,11 @@ class Tahap3cTests(TestCase):
                      'BPJS Kesehatan', 'Pinjaman / Kasbon', 'Denda Keterlambatan', 'HRGA DEPARTMENT'):
             self.assertIn(name, text)
         self.assertNotIn('Komponen Lama', text)
+        # Gaji Pokok first even when its component is ordered last / inactive.
+        PayrollComponent.objects.filter(code='BASIC').update(sort_order=99, is_active=False)
+        res = self.client.get(reverse('payroll-payslip', args=[self.payroll.id]))
+        text = self._pdf_text(res.content)
+        self.assertLess(text.index('Gaji Pokok'), text.index('Tunjangan Transport'))
         self.assertIn('Lembur 0', text)
 
     def test_payslip_single_page(self):

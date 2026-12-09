@@ -60,13 +60,15 @@ def _slip_rows(items):
         matched = [i for i in remaining if _component_matches(comp, i)]
         remaining = [i for i in remaining if i not in matched]
         target = deductions if comp.category == PayrollComponent.Category.DEDUCTION else earnings
-        target.extend((i.component_name, i.amount) for i in matched)
+        target.extend((i.component_code, i.component_name, i.amount) for i in matched)
         if not matched:
-            target.append((comp.name, 0))
+            target.append((comp.code, comp.name, 0))
     for i in remaining:
         target = deductions if i.category == PayrollComponent.Category.DEDUCTION else earnings
-        target.append((i.component_name, i.amount))
-    return earnings, deductions
+        target.append((i.component_code, i.component_name, i.amount))
+    # Gaji Pokok always first, whatever the component order/status.
+    earnings.sort(key=lambda row: (row[0] or '').upper() != 'BASIC')
+    return [r[1:] for r in earnings], [r[1:] for r in deductions]
 
 
 def build_payslip_pdf(payroll) -> HttpResponse:
