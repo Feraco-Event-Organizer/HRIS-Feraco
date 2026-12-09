@@ -1665,6 +1665,7 @@ class Tahap3cTests(TestCase):
         # Notes + signature.
         self.assertIn('Natura/Kenikmatan', text)
         self.assertIn('PPh ditampilkan sebagai pajak terutang', text)
+        self.assertIn('DTP (Ditanggung Pemerintah)', text)  # same note on every slip
         self.assertIn('HRGA DEPARTMENT', text)
 
     def test_payslip_template_with_pph_dtp_manual_and_deduction(self):

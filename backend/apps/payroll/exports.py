@@ -143,14 +143,14 @@ def build_payslip_pdf(payroll) -> HttpResponse:
     notes = [[('*) Penghasilan berupa Natura/Kenikmatan tidak ditambahkan karena bersifat non tunai',
                'Helvetica-Oblique')]]
     tax_note = [('*) PPh ditampilkan sebagai pajak terutang.', 'Helvetica-Oblique')]
-    if payroll.is_dtp:
-        cfg = TaxConfig.objects.filter(year=period.period_year).first()
-        threshold = f'Rp{_fmt(cfg.dtp_threshold)}' if cfg and cfg.dtp_threshold else 'ambang DTP'
-        tax_note += [
-            ('Pada periode ini PPh bersifat DTP (Ditanggung Pemerintah), sehingga pemotongan pajak',
-             'Helvetica-Oblique'),
-            (f'hanya berlaku bagi karyawan dengan penghasilan di atas {threshold}', 'Helvetica-BoldOblique'),
-        ]
+    # Same note on every slip (HR decision), DTP or not.
+    cfg = TaxConfig.objects.filter(year=period.period_year).first()
+    threshold = f'Rp{_fmt(cfg.dtp_threshold)}' if cfg and cfg.dtp_threshold else 'ambang DTP'
+    tax_note += [
+        ('Pada periode ini PPh bersifat DTP (Ditanggung Pemerintah), sehingga pemotongan pajak',
+         'Helvetica-Oblique'),
+        (f'hanya berlaku bagi karyawan dengan penghasilan di atas {threshold}', 'Helvetica-BoldOblique'),
+    ]
     notes.append(tax_note)
     note_lines = sum(len(wrap_runs(runs, 290, 7.5)) for runs in notes)
 
