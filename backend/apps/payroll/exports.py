@@ -10,7 +10,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 
-from .models import CompanyConfig, PayrollPeriod, TaxConfig
+from .models import CompanyConfig, PayrollComponent, PayrollPeriod, TaxConfig
 from .terbilang import terbilang
 
 MONTHS_ID = [
@@ -40,12 +40,41 @@ def _fmt(value) -> str:
     return f'{Decimal(value):,.0f}'.replace(',', '.')
 
 
+def _component_matches(component, item) -> bool:
+    if item.payroll_component_id:
+        return item.payroll_component_id == component.id
+    code = (item.component_code or '').upper()
+    if code == component.code.upper():
+        return True
+    # Reimbursement items are stored per category (REIMBURSEMENT_<CAT>).
+    return component.is_reimbursement and code.startswith('REIMBURSEMENT')
+
+
+def _slip_rows(items):
+    """Payslip lines: every active component in order (Rp0 when absent),
+    then items whose component is inactive/unknown. Returns
+    (earnings, deductions) as lists of (name, amount)."""
+    remaining = list(items)
+    earnings, deductions = [], []
+    for comp in PayrollComponent.objects.filter(is_active=True).order_by('sort_order', 'name'):
+        matched = [i for i in remaining if _component_matches(comp, i)]
+        remaining = [i for i in remaining if i not in matched]
+        target = deductions if comp.category == PayrollComponent.Category.DEDUCTION else earnings
+        target.extend((i.component_name, i.amount) for i in matched)
+        if not matched:
+            target.append((comp.name, 0))
+    for i in remaining:
+        target = deductions if i.category == PayrollComponent.Category.DEDUCTION else earnings
+        target.append((i.component_name, i.amount))
+    return earnings, deductions
+
+
 def build_payslip_pdf(payroll) -> HttpResponse:
     """Payslip PDF — layout per the official FERACO template (logo letterhead,
     bordered company box + green title bar, boxed slip number, underlined
     employee data, tinted total bars, boxed terbilang, italic notes,
-    signature, brand footer band). Business logic untouched: same items,
-    same totals, same guard (period must be PAID/LOCKED), same slip
+    signature, brand footer band). Every active component is listed (Rp0 when
+    absent); same totals, same guard (period must be PAID/LOCKED), same slip
     numbering, terbilang and DTP rules.
 
     Layout rules: A4 portrait, single page, coordinates follow the template
@@ -62,9 +91,8 @@ def build_payslip_pdf(payroll) -> HttpResponse:
     slip_number = assign_slip_number(payroll)
     month_name = MONTHS_ID[period.period_month - 1]
 
-    items = list(payroll.items.all())
-    earnings = [i for i in items if i.category != 'DEDUCTION']
-    deductions = [i for i in items if i.category == 'DEDUCTION']
+    # All active components are listed, Rp0 included.
+    earnings, deductions = _slip_rows(payroll.items.all())
     # Displayed THP: net (DTP rule stays intact — transfer_amount differs but
     # is NOT re-rendered here; the note footer explains DTP).
     thp = payroll.net_salary
@@ -111,6 +139,34 @@ def build_payslip_pdf(payroll) -> HttpResponse:
         if cur:
             lines.append(cur)
         return lines
+
+    notes = [[('*) Penghasilan berupa Natura/Kenikmatan tidak ditambahkan karena bersifat non tunai',
+               'Helvetica-Oblique')]]
+    tax_note = [('*) PPh ditampilkan sebagai pajak terutang.', 'Helvetica-Oblique')]
+    if payroll.is_dtp:
+        cfg = TaxConfig.objects.filter(year=period.period_year).first()
+        threshold = f'Rp{_fmt(cfg.dtp_threshold)}' if cfg and cfg.dtp_threshold else 'ambang DTP'
+        tax_note += [
+            ('Pada periode ini PPh bersifat DTP (Ditanggung Pemerintah), sehingga pemotongan pajak',
+             'Helvetica-Oblique'),
+            (f'hanya berlaku bagi karyawan dengan penghasilan di atas {threshold}', 'Helvetica-BoldOblique'),
+        ]
+    notes.append(tax_note)
+    note_lines = sum(len(wrap_runs(runs, 290, 7.5)) for runs in notes)
+
+    # Single page: shrink line spacing (then the gap between sections) when
+    # many components are listed, so the signature stays above the footer band.
+    def body_end(row_h, gap):
+        earn_end = max(373 + row_h * len(earnings) + 8, 429) + 27
+        return earn_end + gap + 9 + row_h * len(deductions) + 8 + 27 + 123 + note_lines * 9.5
+
+    BODY_LIMIT = 735  # signature (body end + 14 .. + 17) must clear the band at 770
+    row_h, section_gap = 9.0, 25
+    while body_end(row_h, section_gap) > BODY_LIMIT and row_h > 7.5:
+        row_h -= 0.25
+    while body_end(row_h, section_gap) > BODY_LIMIT and section_gap > 10:
+        section_gap -= 1
+    item_size = 7.5 if row_h >= 8.5 else 7
 
     addr_lines = [ln.strip().rstrip(',') for ln in (company.address or '').splitlines() if ln.strip()]
 
@@ -186,11 +242,11 @@ def build_payslip_pdf(payroll) -> HttpResponse:
     p.setFont('Helvetica-Bold', 8)
     p.drawString(L + 3, top(ry), 'PENGHASILAN')
     ry += 9
-    p.setFont('Helvetica', 7.5)
-    for item in earnings:
-        p.drawString(95, top(ry), item.component_name)
-        p.drawRightString(VALUE_R, top(ry), _fmt(item.amount))
-        ry += 9
+    p.setFont('Helvetica', item_size)
+    for name, amount in earnings:
+        p.drawString(95, top(ry), name)
+        p.drawRightString(VALUE_R, top(ry), _fmt(amount))
+        ry += row_h
     ry = max(ry + 8, 429)
     p.setFillColorRGB(*EARN_GREEN)
     p.rect(L, top(ry + 27), CW, 27, stroke=0, fill=1)
@@ -201,15 +257,15 @@ def build_payslip_pdf(payroll) -> HttpResponse:
     ry += 27
 
     # -- 6. POTONGAN ---------------------------------------------------------------------
-    ry += 25
+    ry += section_gap
     p.setFont('Helvetica-Bold', 8)
     p.drawString(L - 4, top(ry), 'POTONGAN')
     ry += 9
-    p.setFont('Helvetica', 7.5)
-    for item in deductions:
-        p.drawString(93, top(ry), item.component_name)
-        p.drawRightString(VALUE_R, top(ry), _fmt(item.amount))
-        ry += 9
+    p.setFont('Helvetica', item_size)
+    for name, amount in deductions:
+        p.drawString(93, top(ry), name)
+        p.drawRightString(VALUE_R, top(ry), _fmt(amount))
+        ry += row_h
     ry += 8
     p.setFillColorRGB(*DEDU_ORANGE)
     p.rect(L, top(ry + 27), CW, 27, stroke=0, fill=1)
@@ -242,18 +298,6 @@ def build_payslip_pdf(payroll) -> HttpResponse:
 
     # -- 9. Notes (italic; DTP rule in bold italic) -------------------------------------------
     ry += 17
-    notes = [[('*) Penghasilan berupa Natura/Kenikmatan tidak ditambahkan karena bersifat non tunai',
-               'Helvetica-Oblique')]]
-    tax_note = [('*) PPh ditampilkan sebagai pajak terutang.', 'Helvetica-Oblique')]
-    if payroll.is_dtp:
-        cfg = TaxConfig.objects.filter(year=period.period_year).first()
-        threshold = f'Rp{_fmt(cfg.dtp_threshold)}' if cfg and cfg.dtp_threshold else 'ambang DTP'
-        tax_note += [
-            ('Pada periode ini PPh bersifat DTP (Ditanggung Pemerintah), sehingga pemotongan pajak',
-             'Helvetica-Oblique'),
-            (f'hanya berlaku bagi karyawan dengan penghasilan di atas {threshold}', 'Helvetica-BoldOblique'),
-        ]
-    notes.append(tax_note)
     for runs in notes:
         for line in wrap_runs(runs, 290, 7.5):
             # One drawString per same-font run so the PDF text stays searchable.

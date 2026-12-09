@@ -1717,6 +1717,25 @@ class Tahap3cTests(TestCase):
         text = self._pdf_text(res.content)
         self.assertIn('DTP (Ditanggung Pemerintah)', text)
 
+    def test_payslip_lists_all_active_components_including_zero(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from .models import PayrollComponent
+        call_command('seed_payroll_components', stdout=StringIO())
+        for n in range(4):  # extra HR components (e.g. Komisi) still fit one page
+            PayrollComponent.objects.create(code=f'EXTRA{n}', name=f'Komisi {n}', category='EARNING_VARIABLE',
+                                            calculation_type='VARIABLE', sort_order=25)
+        PayrollComponent.objects.create(code='OLD', name='Komponen Lama', category='EARNING_VARIABLE',
+                                        is_active=False)
+        self._to_paid()
+        res = self.client.get(reverse('payroll-payslip', args=[self.payroll.id]))
+        text = self._pdf_text(res.content)  # asserts single page
+        for name in ('Tunjangan Transport', 'Lembur', 'Bonus', 'Komisi 3', 'Reimbursement',
+                     'BPJS Kesehatan', 'Pinjaman / Kasbon', 'Denda Keterlambatan', 'HRGA DEPARTMENT'):
+            self.assertIn(name, text)
+        self.assertNotIn('Komponen Lama', text)
+        self.assertIn('Lembur 0', text)
+
     def test_payslip_single_page(self):
         """Layout never overflows to a second page."""
         self._to_paid()
