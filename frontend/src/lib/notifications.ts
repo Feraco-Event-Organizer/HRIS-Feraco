@@ -44,7 +44,8 @@ export type NotificationKind =
   | 'LEAVE_REJECTED'
   | 'REIMBURSEMENT_SUBMITTED'
   | 'CONTRACT'
-  | 'BIRTHDAY';
+  | 'BIRTHDAY'
+  | 'ANNOUNCEMENT';
 
 export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   LEAVE_SUBMITTED: 'Izin/Cuti',
@@ -53,6 +54,7 @@ export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   REIMBURSEMENT_SUBMITTED: 'Reimbursement',
   CONTRACT: 'Kontrak',
   BIRTHDAY: 'Birthday',
+  ANNOUNCEMENT: 'Pengumuman',
 };
 
 export type AppNotification = {
@@ -242,7 +244,8 @@ export const DELIVERY_EVENT_LABELS: Record<string, string> = {
   PROFILE_CHANGE_SUBMITTED: 'Perubahan Data — Pengajuan Baru',
   PROFILE_CHANGE_APPROVED: 'Perubahan Data — Disetujui',
   PROFILE_CHANGE_REJECTED: 'Perubahan Data — Ditolak',
-  PROFILE_SECURITY: 'Perubahan Data — Pemberitahuan Keamanan (email)'
+  PROFILE_SECURITY: 'Perubahan Data — Pemberitahuan Keamanan (email)',
+  ANNOUNCEMENT: 'Pengumuman'
 };
 
 /** Every event recorded in the delivery log (filter dropdown order). */

@@ -24,6 +24,7 @@ class Notification(models.Model):
         ('PROFILE_CHANGE_APPROVED', 'Perubahan Data - Disetujui'),
         ('PROFILE_CHANGE_REJECTED', 'Perubahan Data - Ditolak'),
         ('PROFILE_SECURITY', 'Perubahan Data - Pemberitahuan Keamanan'),
+        ('ANNOUNCEMENT', 'Pengumuman'),
     ]
 
     recipient = models.ForeignKey(

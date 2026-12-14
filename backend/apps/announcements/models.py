@@ -11,6 +11,10 @@ CATEGORY_POLICY = 'POLICY'
 CATEGORY_EVENT = 'EVENT'
 CATEGORY_CHOICES = [(CATEGORY_GENERAL, 'Umum'), (CATEGORY_POLICY, 'Kebijakan'), (CATEGORY_EVENT, 'Acara')]
 
+AUDIENCE_ALL = 'ALL'
+AUDIENCE_SELECTED = 'SELECTED'
+AUDIENCE_CHOICES = [(AUDIENCE_ALL, 'Semua karyawan'), (AUDIENCE_SELECTED, 'Karyawan tertentu')]
+
 
 class Announcement(models.Model):
     """Global HR announcement shown on employee + HR dashboards."""
@@ -32,6 +36,11 @@ class Announcement(models.Model):
     category = models.CharField(max_length=10, choices=CATEGORY_CHOICES, default=CATEGORY_GENERAL)
     # Pinned announcements are listed first on every dashboard.
     is_pinned = models.BooleanField(default=False)
+    # SELECTED: only `recipients` (and HR/admin) can see it and get notified.
+    audience = models.CharField(max_length=10, choices=AUDIENCE_CHOICES, default=AUDIENCE_ALL)
+    recipients = models.ManyToManyField(
+        settings.AUTH_USER_MODEL, blank=True, related_name='targeted_announcements',
+    )
 
     class Meta:
         ordering = ['-is_pinned', '-created_at']
@@ -54,6 +63,9 @@ class Announcement(models.Model):
         if self.use_end_date and self.end_date:
             return self.end_date >= timezone.localdate()
         return True
+
+    def is_targeted_to(self, user) -> bool:
+        return self.audience == AUDIENCE_ALL or self.recipients.filter(pk=user.pk).exists()
 
 
 class AnnouncementRead(models.Model):

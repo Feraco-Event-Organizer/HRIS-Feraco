@@ -36,15 +36,18 @@ import {
   deleteAnnouncement,
   deleteAnnouncementAttachment,
   listAnnouncements,
+  searchAnnouncementRecipients,
   updateAnnouncement,
   uploadAnnouncementAttachment,
   type Announcement,
+  type AnnouncementAudience,
   type AnnouncementCategory
 } from '@/lib/announcements';
 import {
   AnnouncementAttachmentsField,
   checkAttachmentFile
 } from '@/features/announcements/announcement-attachments';
+import { KmsUserTargetPicker } from '@/features/kms/kms-user-target-picker';
 import { RecentActivities } from '@/features/hris-dashboard/components/recent-activities';
 
 /** Employee counts for the current department/position filter. */
@@ -278,6 +281,8 @@ export function OverviewDashboard() {
   const [endDate, setEndDate] = useState('');
   const [category, setCategory] = useState<AnnouncementCategory>('GENERAL');
   const [isPinned, setIsPinned] = useState(false);
+  const [audience, setAudience] = useState<AnnouncementAudience>('ALL');
+  const [recipients, setRecipients] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   // Attachments: removals and new files are applied on Simpan (Batal discards them).
   const [removedAttachments, setRemovedAttachments] = useState<number[]>([]);
@@ -300,10 +305,14 @@ export function OverviewDashboard() {
     setEndDate('');
     setCategory('GENERAL');
     setIsPinned(false);
+    setAudience('ALL');
+    setRecipients([]);
     setRemovedAttachments([]);
     setPendingFiles([]);
     setFormError(null);
   };
+
+  const missingRecipients = audience === 'SELECTED' && recipients.length === 0;
 
   const keptAttachments = (editing?.attachments ?? []).filter((a) => !removedAttachments.includes(a.id));
 
@@ -375,7 +384,7 @@ export function OverviewDashboard() {
   };
 
   const saveAnnouncement = useCallback(async () => {
-    if (!title.trim() || !body.trim()) return;
+    if (!title.trim() || !body.trim() || missingRecipients) return;
     setSaving(true);
     setFormError(null);
     try {
@@ -386,7 +395,9 @@ export function OverviewDashboard() {
         use_end_date: useEndDate,
         end_date: useEndDate && endDate ? endDate : null,
         category,
-        is_pinned: isPinned
+        is_pinned: isPinned,
+        audience,
+        recipients: audience === 'SELECTED' ? recipients : []
       };
       const saved = editing ? await updateAnnouncement(editing.id, payload) : await createAnnouncement(payload);
       for (const id of removedAttachments) {
@@ -419,7 +430,21 @@ export function OverviewDashboard() {
     } finally {
       setSaving(false);
     }
-  }, [editing, title, body, status, useEndDate, endDate, category, isPinned, removedAttachments, pendingFiles]);
+  }, [
+    editing,
+    title,
+    body,
+    status,
+    useEndDate,
+    endDate,
+    category,
+    isPinned,
+    audience,
+    recipients,
+    missingRecipients,
+    removedAttachments,
+    pendingFiles
+  ]);
 
   const startEdit = (a: Announcement) => {
     setEditing(a);
@@ -430,6 +455,8 @@ export function OverviewDashboard() {
     setEndDate(a.end_date ?? '');
     setCategory(a.category);
     setIsPinned(a.is_pinned);
+    setAudience(a.audience);
+    setRecipients(a.recipients ?? []);
     setRemovedAttachments([]);
     setPendingFiles([]);
     setFormError(null);
@@ -695,6 +722,7 @@ export function OverviewDashboard() {
                         <p className='text-muted-foreground mt-0.5 text-xs'>
                           {ANNOUNCEMENT_CATEGORY_LABEL[a.category]} · Dibuat {fmtDate(a.created_at)}
                           {a.use_end_date && a.end_date ? ` · berakhir ${fmtDate(a.end_date)}` : ''}
+                          {a.audience === 'SELECTED' ? ` · ${a.recipients?.length ?? 0} penerima` : ''}
                           {a.attachments.length > 0 ? ` · ${a.attachments.length} lampiran` : ''}
                         </p>
                       </div>
@@ -870,7 +898,9 @@ export function OverviewDashboard() {
         <SheetContent side='right' className='w-full sm:max-w-md'>
           <SheetHeader>
             <SheetTitle>{editing ? 'Edit Pengumuman' : 'Buat Pengumuman'}</SheetTitle>
-            <SheetDescription>Pengumuman aktif tampil di dashboard semua karyawan.</SheetDescription>
+            <SheetDescription>
+              Saat tayang, penerima melihatnya di dashboard dan mendapat notifikasi aplikasi serta email.
+            </SheetDescription>
           </SheetHeader>
           <div className='min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4'>
             <input
@@ -931,6 +961,43 @@ export function OverviewDashboard() {
                 />
               )}
             </div>
+            <fieldset className='space-y-2'>
+              <legend className='mb-1.5 text-sm font-medium'>Penerima</legend>
+              <div className='flex flex-wrap gap-x-4 gap-y-1'>
+                {(
+                  [
+                    ['ALL', 'Semua karyawan'],
+                    ['SELECTED', 'Karyawan tertentu']
+                  ] as const
+                ).map(([value, label]) => (
+                  <label key={value} className='flex min-h-9 cursor-pointer items-center gap-2 text-sm'>
+                    <input
+                      type='radio'
+                      name='announcement-audience'
+                      value={value}
+                      checked={audience === value}
+                      onChange={() => setAudience(value)}
+                      className='accent-primary size-4 cursor-pointer'
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              {audience === 'SELECTED' && (
+                <KmsUserTargetPicker
+                  key={editing?.id ?? 'new'}
+                  value={recipients}
+                  initialOptions={editing?.recipient_details ?? []}
+                  onChange={setRecipients}
+                  search={searchAnnouncementRecipients}
+                />
+              )}
+              {editing && editing.status === 'ACTIVE' && (
+                <p className='text-muted-foreground text-xs'>
+                  Penerima yang sudah dikirimi tidak menerima notifikasi ulang saat pengumuman diedit.
+                </p>
+              )}
+            </fieldset>
             <AnnouncementAttachmentsField
               existing={keptAttachments}
               pending={pendingFiles}
@@ -948,7 +1015,7 @@ export function OverviewDashboard() {
               <button
                 type='button'
                 onClick={saveAnnouncement}
-                disabled={saving || !title.trim() || !body.trim()}
+                disabled={saving || !title.trim() || !body.trim() || missingRecipients}
                 className={buttonVariants({ size: 'sm' })}
               >
                 {saving ? 'Menyimpan...' : editing ? 'Simpan' : 'Tambah'}

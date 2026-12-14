@@ -18,7 +18,13 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
     const msg =
-      typeof data.detail === 'string' ? data.detail : typeof data.file === 'string' ? data.file : JSON.stringify(data);
+      typeof data.detail === 'string'
+        ? data.detail
+        : typeof data.file === 'string'
+          ? data.file
+          : Array.isArray(data.recipients)
+            ? String(data.recipients[0])
+            : JSON.stringify(data);
     throw new Error(msg || `API error ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
@@ -41,7 +47,28 @@ export type Announcement = {
   /** Read by the current user. */
   is_read: boolean;
   attachments: AnnouncementAttachment[];
+  audience: AnnouncementAudience;
+  /** User IDs; only returned to HR/admin. */
+  recipients?: number[];
+  recipient_details?: AnnouncementRecipientOption[];
 };
+
+/** ALL: semua karyawan. SELECTED: hanya `recipients`. */
+export type AnnouncementAudience = 'ALL' | 'SELECTED';
+
+/** Picker option; `id` is the User ID that is stored. */
+export type AnnouncementRecipientOption = {
+  id: number;
+  employee_id: number | null;
+  name: string;
+  position: string;
+  label: string;
+};
+
+export function searchAnnouncementRecipients(search: string): Promise<AnnouncementRecipientOption[]> {
+  const qs = search ? `?search=${encodeURIComponent(search)}` : '';
+  return request<AnnouncementRecipientOption[]>(`/recipient-options/${qs}`);
+}
 
 export type AnnouncementAttachment = {
   id: number;
@@ -100,6 +127,8 @@ export function createAnnouncement(input: {
   end_date?: string | null;
   category?: AnnouncementCategory;
   is_pinned?: boolean;
+  audience?: AnnouncementAudience;
+  recipients?: number[];
 }): Promise<Announcement> {
   return request<Announcement>('/', { method: 'POST', body: JSON.stringify(input) });
 }
@@ -114,6 +143,8 @@ export function updateAnnouncement(
     end_date?: string | null;
     category?: AnnouncementCategory;
     is_pinned?: boolean;
+    audience?: AnnouncementAudience;
+    recipients?: number[];
   }
 ): Promise<Announcement> {
   return request<Announcement>(`/${id}/`, { method: 'PATCH', body: JSON.stringify(input) });

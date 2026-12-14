@@ -1,7 +1,8 @@
 from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.core import mail
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -298,3 +299,80 @@ class AnnouncementAttachmentTests(TestCase):
         other = Announcement.objects.create(title='lain', body='b')
         res = self.client.get(reverse('announcement-attachment', args=[other.pk, att_id]))
         self.assertEqual(res.status_code, 404)
+
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', NOTIFICATION_EMAIL_ASYNC=False)
+class AnnouncementAudienceTests(TestCase):
+    def setUp(self):
+        from apps.personnel.models import Employee
+
+        self.hr = make_user('HR_STAFF', 'hr@test.com')
+        self.ani = make_user('EMPLOYEE', 'ani@test.com')
+        self.budi = make_user('EMPLOYEE', 'budi@test.com')
+        for i, (user, name) in enumerate([(self.ani, 'Ani'), (self.budi, 'Budi')], start=1):
+            Employee.objects.create(
+                employee_id=f'E{i}', full_name=name, employment_status='ACTIVE',
+                company_email=f'{name.lower()}@feraco.test', user=user,
+            )
+        self.list_url = reverse('announcement-list')
+        self.client.force_login(self.hr)
+
+    def _create(self, **extra):
+        payload = {'title': 'Rapat', 'body': 'Rapat bulanan jam 10.', 'use_end_date': False, **extra}
+        return self.client.post(self.list_url, payload, content_type='application/json')
+
+    def _titles(self, user):
+        self.client.force_login(user)
+        return [a['title'] for a in self.client.get(self.list_url).json()['results']]
+
+    def test_all_notifies_every_active_employee_in_app_and_email(self):
+        from apps.notifications.models import Notification
+
+        self.assertEqual(self._create().status_code, 201)
+        self.assertEqual(
+            sorted(Notification.objects.filter(kind='ANNOUNCEMENT').values_list('recipient__username', flat=True)),
+            ['ani@test.com', 'budi@test.com'],
+        )
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['ani@feraco.test', 'budi@feraco.test'])
+        self.assertIn('Rapat bulanan jam 10.', mail.outbox[0].body)
+
+    def test_selected_only_visible_and_notified_to_recipients(self):
+        res = self._create(audience='SELECTED', recipients=[self.ani.pk])
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual([m.to[0] for m in mail.outbox], ['ani@feraco.test'])
+        self.assertEqual(self._titles(self.ani), ['Rapat'])
+        self.assertEqual(self._titles(self.budi), [])
+        ann_id = res.json()['id']
+        self.assertEqual(self.client.post(reverse('announcement-read', args=[ann_id])).status_code, 404)
+
+    def test_employee_response_hides_recipient_list(self):
+        self._create(audience='SELECTED', recipients=[self.ani.pk])
+        self.client.force_login(self.ani)
+        row = self.client.get(self.list_url).json()['results'][0]
+        self.assertNotIn('recipients', row)
+        self.assertNotIn('recipient_details', row)
+
+    def test_selected_requires_recipient(self):
+        res = self._create(audience='SELECTED', recipients=[])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('recipients', res.json())
+
+    def test_draft_not_sent_until_published_and_edits_never_resend(self):
+        ann_id = self._create(status=STATUS_INACTIVE).json()['id']
+        self.assertEqual(len(mail.outbox), 0)
+        detail = reverse('announcement-detail', args=[ann_id])
+        self.client.patch(detail, {'status': STATUS_ACTIVE}, content_type='application/json')
+        self.assertEqual(len(mail.outbox), 2)
+        self.client.patch(detail, {'body': 'Ralat: jam 11.'}, content_type='application/json')
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_recipient_added_later_is_notified_once(self):
+        ann_id = self._create(audience='SELECTED', recipients=[self.ani.pk]).json()['id']
+        detail = reverse('announcement-detail', args=[ann_id])
+        self.client.patch(detail, {'recipients': [self.ani.pk, self.budi.pk]}, content_type='application/json')
+        self.assertEqual(sorted(m.to[0] for m in mail.outbox), ['ani@feraco.test', 'budi@feraco.test'])
+
+    def test_recipient_options_hr_only(self):
+        res = self.client.get(reverse('announcement-recipient-options'), {'search': 'an'})
+        self.assertEqual([o['name'] for o in res.json()], ['Ani'])
+        self.client.force_login(self.ani)
+        self.assertEqual(self.client.get(reverse('announcement-recipient-options')).status_code, 403)

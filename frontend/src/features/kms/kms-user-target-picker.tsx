@@ -18,9 +18,11 @@ type Props = {
   value: number[];
   initialOptions: KmsUserTargetOption[];
   onChange: (next: number[]) => void;
+  /** Option source; defaults to the KMS endpoint (Announcements pass their own). */
+  search?: (query: string) => Promise<KmsUserTargetOption[]>;
 };
 
-export function KmsUserTargetPicker({ value, initialOptions, onChange }: Props) {
+export function KmsUserTargetPicker({ value, initialOptions, onChange, search = searchKmsUserTargets }: Props) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<KmsUserTargetOption[]>([]);
@@ -36,7 +38,7 @@ export function KmsUserTargetPicker({ value, initialOptions, onChange }: Props) 
     let cancelled = false;
     const handle = window.setTimeout(() => {
       setLoading(true);
-      searchKmsUserTargets(query.trim())
+      search(query.trim())
         .then((rows) => {
           if (!cancelled) setOptions(rows);
         })
@@ -51,7 +53,7 @@ export function KmsUserTargetPicker({ value, initialOptions, onChange }: Props) 
       cancelled = true;
       window.clearTimeout(handle);
     };
-  }, [query, open]);
+  }, [query, open, search]);
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {

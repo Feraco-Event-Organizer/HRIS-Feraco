@@ -54,6 +54,7 @@ CONFIG_KIND = {
     'PROFILE_CHANGE_APPROVED': 'PROFILE_CHANGE_APPROVED',
     'PROFILE_CHANGE_REJECTED': 'PROFILE_CHANGE_REJECTED',
     'PROFILE_SECURITY': 'PROFILE_SECURITY',
+    'ANNOUNCEMENT': 'ANNOUNCEMENT',
 }
 
 LEAVE_LINK = '/dashboard/leave'
@@ -633,6 +634,72 @@ def notify_profile_security(key: str, emails, subject: str, body: str) -> dict:
         except Exception as exc:
             result['failed'] += 1
             log_event(None, 'update', obj=None, description=f'PROFILE_SECURITY email error {key}: {exc}')
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Announcements (called from announcement create/update; never raises)
+# ---------------------------------------------------------------------------
+
+ANNOUNCEMENT_LINK = '/dashboard'  # redirects to the dashboard of the user's role
+
+
+def announcement_recipients(announcement):
+    """ALL: active users of ACTIVE employees. SELECTED: the chosen active users."""
+    from django.contrib.auth import get_user_model
+
+    from apps.announcements.models import AUDIENCE_ALL
+
+    if announcement.audience == AUDIENCE_ALL:
+        qs = get_user_model().objects.filter(is_active=True, personnel__employee__employment_status='ACTIVE')
+    else:
+        qs = announcement.recipients.filter(is_active=True)
+    return list(qs.select_related('personnel').distinct())
+
+
+def _user_display(user):
+    personnel = getattr(user, 'personnel', None)
+    return (getattr(personnel, 'full_name', '') if personnel else '') or user.get_full_name() or user.get_username()
+
+
+def _user_email(user):
+    personnel = getattr(user, 'personnel', None)
+    return (_employee_email(personnel) if personnel else '') or user.email or ''
+
+
+def notify_announcement(announcement) -> dict:
+    """Visible announcement -> bell + email for every target (creator skipped).
+
+    Idempotent per recipient (`announcement:{id}`): edits never resend, a
+    draft gets delivered once it goes live, and recipients added later are
+    notified on that save.
+    """
+    result = {'inapp': 0, 'sent': 0, 'skipped': 0, 'failed': 0}
+    try:
+        if not announcement.is_visible:
+            return result
+        key = f'announcement:{announcement.pk}'
+        subject = f'[HRIS] Pengumuman: {announcement.title}'
+        base = getattr(settings, 'HRIS_PUBLIC_URL', '')
+        url = f'{base}{ANNOUNCEMENT_LINK}' if base else 'HRIS Feraco'
+        preview = announcement.body if len(announcement.body) <= 300 else announcement.body[:297].rstrip() + '...'
+        for user in announcement_recipients(announcement):
+            if user.pk == announcement.created_by_id:
+                continue
+            if _deliver_inapp(key, 'ANNOUNCEMENT', user, announcement.title, preview,
+                              link=ANNOUNCEMENT_LINK, object_id=announcement.pk):
+                result['inapp'] += 1
+            body = (
+                f'Halo {_user_display(user)},\n\n'
+                f'Ada pengumuman baru dari HR:\n\n{announcement.title}\n\n{announcement.body}\n\n'
+                f'Lihat pengumuman dan lampirannya di {url}\n\n'
+                'Terima kasih,\nHRIS Feraco'
+            )
+            outcome = _queue_email(key, 'ANNOUNCEMENT', _user_email(user), subject, body)
+            result[outcome] = result.get(outcome, 0) + 1
+    except Exception as exc:
+        log_event(None, 'update', obj=None,
+                  description=f'ANNOUNCEMENT notification error id={announcement.pk}: {exc}')
     return result
 
 
