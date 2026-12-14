@@ -196,6 +196,8 @@ export type DeliveryLog = {
   status: DeliveryStatus;
   detail: string;
   created_at: string;
+  /** Email row whose content can be sent again. */
+  can_resend: boolean;
 };
 
 export type DeliveryLogPage = { count: number; next: string | null; previous: string | null; results: DeliveryLog[] };
@@ -263,4 +265,24 @@ export function getDeliverySummary(params: DeliveryLogFilters = {}): Promise<Del
   for (const [k, v] of Object.entries(params)) if (v) q.set(String(k), String(v));
   const suffix = q.toString();
   return request<DeliverySummary>(`/delivery-logs/summary/${suffix ? `?${suffix}` : ''}`);
+}
+
+/** Send a logged email again now; returns the updated row. */
+export function resendDeliveryLog(id: number): Promise<DeliveryLog> {
+  return request<DeliveryLog>(`/delivery-logs/${id}/resend/`, { method: 'POST' });
+}
+
+/** Plain-language reason for a raw SMTP error (raw text stays in the detail). */
+export function deliveryErrorReason(detail: string): string {
+  const d = detail.toLowerCase();
+  if (d.includes('run connect() first') || d.includes('connection refused'))
+    return 'Server email (SMTP) belum dikonfigurasi atau tidak bisa dihubungi.';
+  if (d.includes('timed out') || d.includes('timeout')) return 'Koneksi ke server email timeout.';
+  if (d.includes('authentication') || d.includes('535') || d.includes('username and password'))
+    return 'Login ke server email ditolak (username/password SMTP salah).';
+  if (d.includes('recipient') || d.includes('550') || d.includes('mailbox'))
+    return 'Alamat email penerima ditolak atau tidak ditemukan.';
+  if (d.includes('name or service not known') || d.includes('getaddrinfo'))
+    return 'Alamat server email tidak ditemukan.';
+  return 'Server email menolak pengiriman.';
 }

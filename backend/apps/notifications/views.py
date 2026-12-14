@@ -159,6 +159,20 @@ class NotificationDeliveryLogViewSet(viewsets.ReadOnlyModelViewSet):
             'skipped': qs.filter(status='SKIPPED').count(),
         })
 
+    @action(detail=True, methods=['post'])
+    def resend(self, request, pk=None):
+        """Send this logged email again now; the row's status/detail is updated."""
+        from .services import resend_email
+
+        log = self.get_object()
+        try:
+            resend_email(log)
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        log_event(request, 'update', obj=None,
+                  description=f'Resend email {log.key} -> {log.status}')
+        return Response(self.get_serializer(log).data)
+
 
 class NotificationEventConfigViewSet(viewsets.ModelViewSet):
     """Per-event config: enable/disable + email subject/body overrides."""

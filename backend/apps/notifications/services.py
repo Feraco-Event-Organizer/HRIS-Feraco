@@ -167,6 +167,29 @@ def _deliver_inapp(event_key: str, event: str, user, title: str, message: str,
     return True
 
 
+def _smtp_send(email: str, subject: str, body: str, html_body: str = ''):
+    """Send one email (raises on SMTP errors). ``body`` is the plain-text part."""
+    if html_body:
+        # Defense in depth: the stored template was sanitized on save,
+        # sanitize the rendered body again right before sending.
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=body,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[email],
+        )
+        msg.attach_alternative(sanitize_html(html_body), 'text/html')
+        msg.send(fail_silently=False)
+    else:
+        send_mail(
+            subject=subject,
+            message=body,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[email],
+            fail_silently=False,
+        )
+
+
 def _send_email(event_key: str, event: str, email: str, subject: str, body: str,
                 html_body: str = ''):
     """Send one email with try/except; log delivery either way.
@@ -174,10 +197,11 @@ def _send_email(event_key: str, event: str, email: str, subject: str, body: str,
     ``body`` is always the plain-text version (fallback for HTML templates).
     When ``html_body`` is given the mail is sent via EmailMultiAlternatives
     with the (re-sanitized) rich text as the HTML alternative. Subject stays
-    plain text in both modes.
+    plain text in both modes. The rendered content is stored on the log row
+    so HR can resend it from the delivery log.
 
     Idempotent: if a SENT log for this key already exists the email is not
-    sent again (FAILED rows allow a retry on the next run).
+    sent again (a FAILED row is retried and updated in place).
     """
     email = (email or '').strip()
     if not email or '@' not in email:
@@ -187,46 +211,85 @@ def _send_email(event_key: str, event: str, email: str, subject: str, body: str,
     if NotificationDeliveryLog.objects.filter(key=key, status='SENT').exists():
         return 'skipped'
     try:
-        if html_body:
-            # Defense in depth: the stored template was sanitized on save,
-            # sanitize the rendered body again right before sending.
-            html_body = sanitize_html(html_body)
-            msg = EmailMultiAlternatives(
-                subject=subject,
-                body=body,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                to=[email],
-            )
-            msg.attach_alternative(html_body, 'text/html')
-            msg.send(fail_silently=False)
-        else:
-            send_mail(
-                subject=subject,
-                message=body,
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[email],
-                fail_silently=False,
-            )
-        NotificationDeliveryLog.objects.create(
-            key=key,
-            channel='EMAIL',
-            event=kind,
-            recipient_email=email,
-            subject=subject[:255],
-            status='SENT',
-        )
-        return 'sent'
+        _smtp_send(email, subject, body, html_body)
+        outcome, detail = 'sent', ''
     except Exception as exc:  # one bad address / SMTP error must not stop the job
-        NotificationDeliveryLog.objects.create(
-            key=key,
-            channel='EMAIL',
-            event=kind,
-            recipient_email=email,
-            subject=subject[:255],
-            status='FAILED',
-            detail=str(exc)[:2000],
-        )
-        return 'failed'
+        outcome, detail = 'failed', str(exc)[:2000]
+    NotificationDeliveryLog.objects.update_or_create(
+        key=key,
+        defaults={
+            'channel': 'EMAIL',
+            'event': kind,
+            'recipient_email': email,
+            'subject': subject[:255],
+            'status': 'SENT' if outcome == 'sent' else 'FAILED',
+            'detail': detail,
+            'body': body,
+            'html_body': html_body,
+        },
+    )
+    return outcome
+
+
+def _legacy_email_content(log):
+    """Re-render (subject, body, html) for email rows logged before content was
+    stored. Only leave and reimbursement emails can be rebuilt from their
+    request; returns None for anything else."""
+    event_key = log.key.split(':email:')[0]
+    parts = event_key.split(':')
+    if len(parts) < 2 or not parts[1].isdigit():
+        return None
+    if parts[0] in ('leave-submitted', 'leave-status') and log.event in (
+        'LEAVE_SUBMITTED', 'LEAVE_APPROVED', 'LEAVE_REJECTED',
+    ):
+        from apps.leaves.models import LeaveRequest
+
+        obj = LeaveRequest.objects.filter(pk=parts[1]).first()
+        ctx = _leave_context(obj) if obj else None
+    elif parts[0] == f'{log.event.lower().replace("_", "-")}' and log.event.startswith('REIMBURSEMENT_'):
+        from apps.reimbursement.models import Reimbursement
+
+        obj = Reimbursement.objects.filter(pk=parts[1]).first()
+        ctx = _reimbursement_context(obj) if obj else None
+    else:
+        return None
+    if ctx is None:
+        return None
+    _, subject_tpl, body_tpl = _template(log.event)
+    subject, text_body, html_body, _ = render_email_parts(subject_tpl, body_tpl, ctx)
+    return subject, text_body, html_body
+
+
+def can_resend(log) -> bool:
+    """Email rows with stored content, or legacy leave/reimbursement rows."""
+    if log.channel != 'EMAIL' or not log.recipient_email:
+        return False
+    if log.body:
+        return True
+    prefix = log.key.split(':', 1)[0]
+    return prefix in ('leave-submitted', 'leave-status') or prefix.startswith('reimbursement-')
+
+
+def resend_email(log):
+    """HR action: send this logged email again now (synchronously) and update
+    the row's status/detail. Raises ValueError when it cannot be resent."""
+    if not can_resend(log):
+        raise ValueError('Log ini bukan email yang bisa dikirim ulang.')
+    if log.body:
+        subject, body, html_body = log.subject, log.body, log.html_body
+    else:
+        content = _legacy_email_content(log)
+        if content is None:
+            raise ValueError('Isi email tidak bisa dibuat ulang: data pengajuannya sudah tidak ada.')
+        subject, body, html_body = content
+    try:
+        _smtp_send(log.recipient_email, subject, body, html_body)
+        log.status, log.detail = 'SENT', ''
+    except Exception as exc:
+        log.status, log.detail = 'FAILED', str(exc)[:2000]
+    log.subject, log.body, log.html_body = subject[:255], body, html_body
+    log.save(update_fields=['status', 'detail', 'subject', 'body', 'html_body'])
+    return log
 
 
 # Request-path emails (leave/reimbursement hooks) are sent in the background

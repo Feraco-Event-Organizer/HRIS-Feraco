@@ -103,14 +103,20 @@ class NotificationDeliveryLogSerializer(serializers.ModelSerializer):
     recipient_username = serializers.CharField(
         source='recipient.username', read_only=True, default=None,
     )
+    can_resend = serializers.SerializerMethodField()
 
     class Meta:
         model = NotificationDeliveryLog
         fields = (
             'id', 'key', 'channel', 'event', 'recipient_email', 'recipient_username',
-            'subject', 'status', 'detail', 'created_at',
+            'subject', 'status', 'detail', 'created_at', 'can_resend',
         )
         read_only_fields = fields
+
+    def get_can_resend(self, obj):
+        from .services import can_resend
+
+        return can_resend(obj)
 
 
 class NotificationSerializer(serializers.Serializer):

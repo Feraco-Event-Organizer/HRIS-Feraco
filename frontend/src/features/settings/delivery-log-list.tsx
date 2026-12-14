@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -8,14 +8,17 @@ import { Icons } from '@/components/icons';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAuth } from '@/lib/auth/auth-provider';
 import {
   DELIVERY_CHANNEL_LABELS,
   DELIVERY_EVENT_LABELS,
   DELIVERY_EVENT_OPTIONS,
   DELIVERY_STATUS_LABELS,
+  deliveryErrorReason,
   getDeliverySummary,
   listDeliveryLogs,
+  resendDeliveryLog,
   type DeliveryChannel,
   type DeliveryLog,
   type DeliveryStatus,
@@ -63,6 +66,8 @@ export function DeliveryLogList() {
   const [page, setPage] = useState(1);
   const [summary, setSummary] = useState<DeliverySummary | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [resending, setResending] = useState<number | null>(null);
+  const [resendResult, setResendResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [channel, setChannel] = useState('');
   const [status, setStatus] = useState('');
@@ -71,19 +76,45 @@ export function DeliveryLogList() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
+  const filters = useMemo(
+    () => ({
+      channel: channel || undefined,
+      status: status || undefined,
+      event: event || undefined,
+      search: search || undefined,
+      date_from: dateFrom || undefined,
+      date_to: dateTo || undefined,
+      page,
+    }),
+    [channel, status, event, search, dateFrom, dateTo, page],
+  );
+
+  async function resend(log: DeliveryLog) {
+    setResending(log.id);
+    setResendResult(null);
+    try {
+      const updated = await resendDeliveryLog(log.id);
+      setLogs((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      setResendResult(
+        updated.status === 'SENT'
+          ? { ok: true, text: `Email ke ${updated.recipient_email} berhasil dikirim ulang.` }
+          : {
+              ok: false,
+              text: `Kirim ulang ke ${updated.recipient_email} gagal: ${deliveryErrorReason(updated.detail)}`,
+            },
+      );
+      getDeliverySummary(filters).then(setSummary).catch(() => {});
+    } catch (err) {
+      setResendResult({ ok: false, text: err instanceof Error ? err.message : 'Gagal mengirim ulang email.' });
+    } finally {
+      setResending(null);
+    }
+  }
+
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const filters = {
-        channel: channel || undefined,
-        status: status || undefined,
-        event: event || undefined,
-        search: search || undefined,
-        date_from: dateFrom || undefined,
-        date_to: dateTo || undefined,
-        page,
-      };
       const [data, sum] = await Promise.all([listDeliveryLogs(filters), getDeliverySummary(filters)]);
       setLogs(data.results);
       setCount(data.count);
@@ -93,7 +124,7 @@ export function DeliveryLogList() {
     } finally {
       setLoading(false);
     }
-  }, [channel, status, event, search, dateFrom, dateTo, page]);
+  }, [filters]);
 
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- initial data fetch
@@ -195,6 +226,11 @@ export function DeliveryLogList() {
       </Card>
 
       {error && <p className='text-destructive text-sm'>{error}</p>}
+      {resendResult && (
+        <p role='status' className={`text-sm${resendResult.ok ? '' : ' text-destructive'}`}>
+          {resendResult.text}
+        </p>
+      )}
 
       <Card>
         <CardContent className='p-0'>
@@ -214,6 +250,7 @@ export function DeliveryLogList() {
                   <TableHead>Penerima</TableHead>
                   <TableHead>Subject</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead className='text-right'>Aksi</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -234,15 +271,48 @@ export function DeliveryLogList() {
                       <div className='flex items-center gap-2'>
                         <StatusBadge status={log.status} />
                         {log.detail && (
-                          <Icons.info className='text-muted-foreground size-3.5' aria-hidden='true' />
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <button
+                                  type='button'
+                                  aria-label='Lihat alasan gagal'
+                                  onClick={(e) => e.stopPropagation()}
+                                  className='text-muted-foreground hover:text-foreground focus-visible:ring-ring flex size-6 cursor-help items-center justify-center rounded-md focus-visible:ring-2 focus-visible:outline-none'
+                                />
+                              }
+                            >
+                              <Icons.info className='size-3.5' aria-hidden='true' />
+                            </TooltipTrigger>
+                            <TooltipContent side='left' className='block max-w-sm space-y-1'>
+                              <p className='font-medium'>{deliveryErrorReason(log.detail)}</p>
+                              <p className='line-clamp-3 opacity-80'>{log.detail}</p>
+                            </TooltipContent>
+                          </Tooltip>
                         )}
                       </div>
+                    </TableCell>
+                    <TableCell className='text-right'>
+                      {log.can_resend && log.status === 'FAILED' && (
+                        <Button
+                          variant='outline'
+                          size='sm'
+                          disabled={resending !== null}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            resend(log);
+                          }}
+                        >
+                          <Icons.send aria-hidden='true' />
+                          {resending === log.id ? 'Mengirim...' : 'Kirim ulang'}
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
                 {logs.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} className='text-muted-foreground py-8 text-center'>
+                    <TableCell colSpan={7} className='text-muted-foreground py-8 text-center'>
                       Belum ada log delivery yang cocok.
                     </TableCell>
                   </TableRow>

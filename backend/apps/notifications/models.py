@@ -182,6 +182,9 @@ class NotificationDeliveryLog(models.Model):
     subject = models.CharField(max_length=255, blank=True)
     status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='SENT')
     detail = models.TextField(blank=True)
+    # Rendered email content, kept so HR can resend exactly what was sent.
+    body = models.TextField(blank=True)
+    html_body = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

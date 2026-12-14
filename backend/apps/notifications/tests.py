@@ -648,6 +648,77 @@ class DeliveryLogApiTests(TestCase):
         self.assertEqual(res.data, {'total': 2, 'sent': 1, 'failed': 1, 'skipped': 0})
 
 
+@override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend', NOTIFICATION_EMAIL_ASYNC=False)
+class DeliveryResendTests(TestCase):
+    def setUp(self):
+        self.hr = make_user('HR_STAFF', 'hrresend@test.com')
+        self.emp_user = make_user('EMPLOYEE', 'empresend@test.com')
+        emp = make_employee('E900', 'Sari', user=self.emp_user, personal_email='sari@gmail.com')
+        lt = LeaveType.objects.create(name='Annual Leave', code='ANNUAL', default_quota=12)
+        self.leave = LeaveRequest.objects.create(
+            employee=emp, leave_type=lt, start_date=date(2026, 10, 5), end_date=date(2026, 10, 6), total_days=2,
+        )
+        self.client = Client()
+        self.client.force_login(self.hr)
+
+    def _resend(self, log):
+        return self.client.post(f'{DELIVERY_URL}{log.pk}/resend/')
+
+    def test_failed_email_stores_content_and_resend_delivers_it(self):
+        from . import services
+
+        with mock.patch.object(services, 'send_mail', side_effect=OSError('please run connect() first')):
+            self.assertEqual(services._send_email('x:1', 'CONTRACT', 'a@x.com', 'Subj', 'Isi email'), 'failed')
+        log = NotificationDeliveryLog.objects.get(key='x:1:email:a@x.com')
+        self.assertEqual((log.status, log.body), ('FAILED', 'Isi email'))
+        res = self._resend(log)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual((res.data['status'], res.data['detail']), ('SENT', ''))
+        self.assertEqual((mail.outbox[0].to, mail.outbox[0].body), (['a@x.com'], 'Isi email'))
+
+    def test_failed_row_is_retried_in_place(self):
+        from . import services
+
+        with mock.patch.object(services, 'send_mail', side_effect=OSError('down')):
+            services._send_email('x:2', 'CONTRACT', 'a@x.com', 'Subj', 'Isi')
+        self.assertEqual(services._send_email('x:2', 'CONTRACT', 'a@x.com', 'Subj', 'Isi'), 'sent')
+        self.assertEqual(NotificationDeliveryLog.objects.get(key='x:2:email:a@x.com').status, 'SENT')
+
+    def test_legacy_leave_row_without_content_is_rebuilt(self):
+        log = NotificationDeliveryLog.objects.create(
+            key=f'leave-status:{self.leave.pk}:APPROVED:email:sari@gmail.com', channel='EMAIL',
+            event='LEAVE_APPROVED', recipient_email='sari@gmail.com', subject='Lama', status='FAILED',
+            detail='please run connect() first',
+        )
+        res = self._resend(log)
+        self.assertEqual(res.data['status'], 'SENT')
+        self.assertIn('Sari', mail.outbox[0].body)
+        log.refresh_from_db()
+        self.assertTrue(log.body)
+
+    def test_inapp_and_unknown_legacy_rows_cannot_be_resent(self):
+        inapp = NotificationDeliveryLog.objects.create(
+            key='leave-status:1:APPROVED:inapp:1', channel='IN_APP', event='LEAVE_APPROVED', status='SENT',
+        )
+        legacy = NotificationDeliveryLog.objects.create(
+            key='contract:1:30:email:a@x.com', channel='EMAIL', event='CONTRACT',
+            recipient_email='a@x.com', status='FAILED',
+        )
+        rows = {r['id']: r['can_resend'] for r in self.client.get(DELIVERY_URL).data['results']}
+        self.assertEqual(rows, {inapp.pk: False, legacy.pk: False})
+        self.assertEqual(self._resend(inapp).status_code, 400)
+        self.assertEqual(self._resend(legacy).status_code, 400)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_employee_cannot_resend(self):
+        log = NotificationDeliveryLog.objects.create(
+            key='x:3:email:a@x.com', channel='EMAIL', event='CONTRACT', recipient_email='a@x.com',
+            status='FAILED', body='Isi',
+        )
+        self.client.force_login(self.emp_user)
+        self.assertEqual(self._resend(log).status_code, 403)
+
+
 class CommandTests(TestCase):
     def test_dry_run_and_idempotent(self):
         make_employee('E005', 'Dedi', personal_email='dedi@gmail.com', birth_date=date(1990, 9, 18))
