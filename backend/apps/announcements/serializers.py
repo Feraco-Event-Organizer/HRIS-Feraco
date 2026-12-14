@@ -3,11 +3,23 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Announcement, AnnouncementRead, STATUS_ACTIVE, STATUS_INACTIVE
+from .models import Announcement, AnnouncementAttachment, AnnouncementRead, STATUS_ACTIVE, STATUS_INACTIVE
 
 
 def default_end_date():
     return timezone.localdate() + timedelta(days=7)
+
+
+class AnnouncementAttachmentSerializer(serializers.ModelSerializer):
+    # API path (relative): the frontend prefixes its API base URL.
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AnnouncementAttachment
+        fields = ('id', 'file_name', 'content_type', 'size', 'created_at', 'url')
+
+    def get_url(self, obj):
+        return f'/api/announcements/{obj.announcement_id}/attachments/{obj.id}/'
 
 
 class AnnouncementSerializer(serializers.ModelSerializer):
@@ -15,12 +27,13 @@ class AnnouncementSerializer(serializers.ModelSerializer):
     # Default ON on create (model default is False; explicit false still wins).
     use_end_date = serializers.BooleanField(default=True)
     is_read = serializers.SerializerMethodField()
+    attachments = AnnouncementAttachmentSerializer(many=True, read_only=True)
 
     class Meta:
         model = Announcement
         fields = (
             'id', 'title', 'body', 'created_by', 'created_by_name', 'created_at', 'updated_at',
-            'status', 'use_end_date', 'end_date', 'category', 'is_pinned', 'is_read',
+            'status', 'use_end_date', 'end_date', 'category', 'is_pinned', 'is_read', 'attachments',
         )
         read_only_fields = ('id', 'created_by', 'created_by_name', 'created_at', 'updated_at')
 

@@ -13,6 +13,7 @@ import {
   markAnnouncementRead,
   type Announcement
 } from '@/lib/announcements';
+import { AnnouncementAttachmentLinks } from '@/features/announcements/announcement-attachments';
 
 type Filter = 'ALL' | 'UNREAD';
 
@@ -325,6 +326,12 @@ export function AnnouncementFeed({ feed, className }: { feed: AnnouncementFeedSt
                         </span>
                         {a.is_pinned && <span className='font-medium text-orange-700 dark:text-orange-300'>Disematkan</span>}
                         <span>HR · {fmtDate(a.created_at)} · untuk semua karyawan</span>
+                        {a.attachments.length > 0 && (
+                          <span className='inline-flex items-center gap-1'>
+                            <Icons.paperclip className='size-3.5' aria-hidden='true' />
+                            {a.attachments.length} lampiran
+                          </span>
+                        )}
                       </span>
                       <span className={cn('mt-2 block text-sm', expanded ? 'whitespace-pre-wrap' : 'line-clamp-1')}>
                         {a.body}
@@ -334,6 +341,10 @@ export function AnnouncementFeed({ feed, className }: { feed: AnnouncementFeedSt
                       className={cn('text-muted-foreground mt-1 size-4 shrink-0 transition-transform', expanded && 'rotate-180')}
                     />
                   </button>
+                  {/* Links live outside the toggle button (no <a> inside <button>). */}
+                  {expanded && (
+                    <AnnouncementAttachmentLinks attachments={a.attachments} className='-mt-1 pr-5 pb-4 pl-[4.5rem]' />
+                  )}
                 </li>
               );
             })}

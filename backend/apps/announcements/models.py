@@ -67,3 +67,23 @@ class AnnouncementRead(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['announcement', 'user'], name='uniq_announcement_read_per_user'),
         ]
+
+
+class AnnouncementAttachment(models.Model):
+    """File attached to an announcement (stored privately, streamed by the API)."""
+
+    announcement = models.ForeignKey(Announcement, on_delete=models.CASCADE, related_name='attachments')
+    file_name = models.CharField(max_length=255)
+    file_path = models.CharField(max_length=512)
+    content_type = models.CharField(max_length=128, blank=True)
+    size = models.PositiveIntegerField(default=0)
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return self.file_name

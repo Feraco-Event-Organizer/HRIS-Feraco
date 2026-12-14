@@ -155,6 +155,11 @@ ONBOARDING_STORAGE_BUCKET = os.environ.get(
     'ONBOARDING_STORAGE_BUCKET',
     'employee-documents' if APP_ENV == 'production' else 'employee-documents-dev',
 )
+# Announcement attachments live under the `announcements/` prefix.
+ANNOUNCEMENT_STORAGE_BUCKET = os.environ.get(
+    'ANNOUNCEMENT_STORAGE_BUCKET',
+    'employee-documents' if APP_ENV == 'production' else 'employee-documents-dev',
+)
 
 AUTH_USER_MODEL = 'accounts.User'
 

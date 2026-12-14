@@ -17,7 +17,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${BASE}${path}`, { ...init, headers, credentials: 'include' });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    const msg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data);
+    const msg =
+      typeof data.detail === 'string' ? data.detail : typeof data.file === 'string' ? data.file : JSON.stringify(data);
     throw new Error(msg || `API error ${res.status}`);
   }
   if (res.status === 204) return undefined as T;
@@ -39,7 +40,45 @@ export type Announcement = {
   is_pinned: boolean;
   /** Read by the current user. */
   is_read: boolean;
+  attachments: AnnouncementAttachment[];
 };
+
+export type AnnouncementAttachment = {
+  id: number;
+  file_name: string;
+  content_type: string;
+  size: number;
+  created_at: string;
+  /** API path, e.g. /api/announcements/3/attachments/7/ */
+  url: string;
+};
+
+/** Same limits as the backend (announcements/views.py). */
+export const ANNOUNCEMENT_MAX_ATTACHMENTS = 5;
+export const ANNOUNCEMENT_MAX_ATTACHMENT_MB = 10;
+export const ANNOUNCEMENT_ATTACHMENT_ACCEPT =
+  '.pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx';
+
+/** Absolute URL that streams the file (session cookie, permission checked server-side). */
+export function attachmentHref(a: AnnouncementAttachment): string {
+  return `${AUTH_API_BASE}${a.url}`;
+}
+
+/** "2,4 MB" / "830 KB". */
+export function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+export function uploadAnnouncementAttachment(id: number, file: File): Promise<AnnouncementAttachment> {
+  const fd = new FormData();
+  fd.append('file', file);
+  return request<AnnouncementAttachment>(`/${id}/attachments/`, { method: 'POST', body: fd });
+}
+
+export function deleteAnnouncementAttachment(id: number, attachmentId: number): Promise<void> {
+  return request<void>(`/${id}/attachments/${attachmentId}/`, { method: 'DELETE' });
+}
 
 export type AnnouncementCategory = 'GENERAL' | 'POLICY' | 'EVENT';
 

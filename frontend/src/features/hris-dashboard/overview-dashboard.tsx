@@ -31,13 +31,20 @@ import type { OffTodayItem } from '@/lib/leaves';
 import { WhosOffToday } from '@/features/leaves/whos-off-today';
 import {
   ANNOUNCEMENT_CATEGORY_LABEL,
+  ANNOUNCEMENT_MAX_ATTACHMENTS,
   createAnnouncement,
   deleteAnnouncement,
+  deleteAnnouncementAttachment,
   listAnnouncements,
   updateAnnouncement,
+  uploadAnnouncementAttachment,
   type Announcement,
   type AnnouncementCategory
 } from '@/lib/announcements';
+import {
+  AnnouncementAttachmentsField,
+  checkAttachmentFile
+} from '@/features/announcements/announcement-attachments';
 import { RecentActivities } from '@/features/hris-dashboard/components/recent-activities';
 
 /** Employee counts for the current department/position filter. */
@@ -272,6 +279,10 @@ export function OverviewDashboard() {
   const [category, setCategory] = useState<AnnouncementCategory>('GENERAL');
   const [isPinned, setIsPinned] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Attachments: removals and new files are applied on Simpan (Batal discards them).
+  const [removedAttachments, setRemovedAttachments] = useState<number[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const defaultEndDate = () => {
     const d = new Date();
@@ -289,6 +300,20 @@ export function OverviewDashboard() {
     setEndDate('');
     setCategory('GENERAL');
     setIsPinned(false);
+    setRemovedAttachments([]);
+    setPendingFiles([]);
+    setFormError(null);
+  };
+
+  const keptAttachments = (editing?.attachments ?? []).filter((a) => !removedAttachments.includes(a.id));
+
+  const addFiles = (files: File[]) => {
+    const room = ANNOUNCEMENT_MAX_ATTACHMENTS - keptAttachments.length - pendingFiles.length;
+    const errors = files.map(checkAttachmentFile).filter((e): e is string => e !== null);
+    const valid = files.filter((f) => checkAttachmentFile(f) === null);
+    if (valid.length > room) errors.push(`Maksimal ${ANNOUNCEMENT_MAX_ATTACHMENTS} lampiran per pengumuman.`);
+    setPendingFiles((prev) => [...prev, ...valid.slice(0, Math.max(0, room))]);
+    setFormError(errors.length ? errors.join(' ') : null);
   };
 
   const startAdd = () => {
@@ -352,6 +377,7 @@ export function OverviewDashboard() {
   const saveAnnouncement = useCallback(async () => {
     if (!title.trim() || !body.trim()) return;
     setSaving(true);
+    setFormError(null);
     try {
       const payload = {
         title,
@@ -362,17 +388,38 @@ export function OverviewDashboard() {
         category,
         is_pinned: isPinned
       };
-      if (editing) {
-        await updateAnnouncement(editing.id, payload);
-      } else {
-        await createAnnouncement(payload);
+      const saved = editing ? await updateAnnouncement(editing.id, payload) : await createAnnouncement(payload);
+      for (const id of removedAttachments) {
+        await deleteAnnouncementAttachment(saved.id, id);
       }
-      setAnnouncements(await listAnnouncements());
+      const failed: File[] = [];
+      const errors: string[] = [];
+      for (const file of pendingFiles) {
+        try {
+          await uploadAnnouncementAttachment(saved.id, file);
+        } catch (err) {
+          failed.push(file);
+          errors.push(err instanceof Error ? err.message : `${file.name} gagal diunggah.`);
+        }
+      }
+      const rows = await listAnnouncements();
+      setAnnouncements(rows);
+      if (failed.length) {
+        // The announcement is saved; keep the sheet open on it so HR can retry the files.
+        setEditing(rows.find((r) => r.id === saved.id) ?? null);
+        setAdding(false);
+        setRemovedAttachments([]);
+        setPendingFiles(failed);
+        setFormError(`Pengumuman tersimpan, tetapi ${failed.length} lampiran gagal diunggah. ${errors.join(' ')}`);
+        return;
+      }
       resetForm();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gagal menyimpan pengumuman.');
     } finally {
       setSaving(false);
     }
-  }, [editing, title, body, status, useEndDate, endDate, category, isPinned]);
+  }, [editing, title, body, status, useEndDate, endDate, category, isPinned, removedAttachments, pendingFiles]);
 
   const startEdit = (a: Announcement) => {
     setEditing(a);
@@ -383,6 +430,9 @@ export function OverviewDashboard() {
     setEndDate(a.end_date ?? '');
     setCategory(a.category);
     setIsPinned(a.is_pinned);
+    setRemovedAttachments([]);
+    setPendingFiles([]);
+    setFormError(null);
   };
 
   const remove = async (id: number) => {
@@ -645,6 +695,7 @@ export function OverviewDashboard() {
                         <p className='text-muted-foreground mt-0.5 text-xs'>
                           {ANNOUNCEMENT_CATEGORY_LABEL[a.category]} · Dibuat {fmtDate(a.created_at)}
                           {a.use_end_date && a.end_date ? ` · berakhir ${fmtDate(a.end_date)}` : ''}
+                          {a.attachments.length > 0 ? ` · ${a.attachments.length} lampiran` : ''}
                         </p>
                       </div>
                       <div className='flex shrink-0'>
@@ -821,7 +872,7 @@ export function OverviewDashboard() {
             <SheetTitle>{editing ? 'Edit Pengumuman' : 'Buat Pengumuman'}</SheetTitle>
             <SheetDescription>Pengumuman aktif tampil di dashboard semua karyawan.</SheetDescription>
           </SheetHeader>
-          <div className='space-y-3 px-4'>
+          <div className='min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-4'>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -880,6 +931,19 @@ export function OverviewDashboard() {
                 />
               )}
             </div>
+            <AnnouncementAttachmentsField
+              existing={keptAttachments}
+              pending={pendingFiles}
+              onAdd={addFiles}
+              onRemoveExisting={(id) => setRemovedAttachments((prev) => [...prev, id])}
+              onRemovePending={(i) => setPendingFiles((prev) => prev.filter((_, idx) => idx !== i))}
+              disabled={saving}
+            />
+            {formError && (
+              <p role='alert' className='text-destructive text-sm'>
+                {formError}
+              </p>
+            )}
             <div className='flex gap-2'>
               <button
                 type='button'
