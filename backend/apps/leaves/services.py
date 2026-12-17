@@ -80,7 +80,7 @@ def format_leave_dates(dates, half_days=()):
         last_of_year = i == len(parts) - 1 or parts[i + 1][0] != year
         out.append(f'{label} {year}' if last_of_year else label)
     return ', '.join(out)
-CARRY_FORWARD_MAX = 3
+CARRY_FORWARD_MAX = 1
 BASIC_QUOTA = 12
 
 

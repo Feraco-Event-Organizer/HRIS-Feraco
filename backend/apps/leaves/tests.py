@@ -453,7 +453,7 @@ class SeedLeaveTypesTests(TestCase):
         annual = LeaveType.objects.get(code='ANNUAL')
         self.assertEqual(annual.max_days_per_request, 3)
         self.assertEqual(annual.min_tenure_months, 3)
-        self.assertEqual(annual.carry_forward_max, 3)
+        self.assertEqual(annual.carry_forward_max, 1)
         self.assertTrue(annual.is_paid)
         # Cuti Berobat deducts from Cuti Tahunan.
         medical = LeaveType.objects.get(code='MEDICAL')

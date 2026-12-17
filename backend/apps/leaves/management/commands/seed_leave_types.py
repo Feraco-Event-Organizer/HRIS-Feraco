@@ -10,9 +10,9 @@ from apps.leaves.services import DISCONTINUED_LEAVE_CODES, DISCONTINUED_LEAVE_NA
 #  requires_attachment, description)
 LEAVE_TYPES = [
     (
-        'ANNUAL', 'Cuti Tahunan', 'LEAVE', 12, 3, 3, 0, 3, None, True, False,
+        'ANNUAL', 'Cuti Tahunan', 'LEAVE', 12, 3, 3, 0, 1, None, True, False,
         'Hak mulai setelah masa kerja 3 bulan; 1 hari/bulan sisa tahun berjalan, '
-        '12 hari kerja/tahun berikutnya; maks 3 hari berturut-turut; carry forward maks 3 hari.',
+        '12 hari kerja/tahun berikutnya; maks 3 hari berturut-turut; carry forward maks 1 hari.',
     ),
     (
         'MATERNITY', 'Cuti Melahirkan', 'LEAVE', 0, 90, 0, 0, 0, None, True, False,
