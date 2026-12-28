@@ -7,7 +7,13 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Icons } from '@/components/icons';
 import { cn } from '@/lib/utils';
-import { getWhosOffToday, type OffTodayCategory, type OffTodayFilter, type OffTodayItem } from '@/lib/leaves';
+import {
+  getWhosOffToday,
+  HALF_SESSION_LABEL,
+  type OffTodayCategory,
+  type OffTodayFilter,
+  type OffTodayItem
+} from '@/lib/leaves';
 
 type Filter = 'ALL' | OffTodayCategory;
 
@@ -221,7 +227,9 @@ export function WhosOffToday({
                   <div className='shrink-0 text-right'>
                     <p className='text-sm font-medium tabular-nums'>{dateRange(item)}</p>
                     <p className='text-muted-foreground text-xs'>
-                      {item.half_day ? '½ hari · ' : ''}
+                      {item.half_day
+                        ? `½ hari${item.half_session ? ` ${HALF_SESSION_LABEL[item.half_session].toLowerCase()}` : ''} · `
+                        : ''}
                       {returnLabel(item, today)}
                     </p>
                   </div>

@@ -360,7 +360,10 @@ def _leave_context(leave) -> dict:
         'leave_type': leave.leave_type.name,
         'leave_start': fmt_date(leave.start_date),
         'leave_end': fmt_date(leave.end_date),
-        'leave_dates': format_leave_dates(dates, half) if dates else fmt_date(leave.start_date),
+        'leave_dates': (
+            format_leave_dates(dates, half, leave.half_sessions() if hasattr(leave, 'half_sessions') else None)
+            if dates else fmt_date(leave.start_date)
+        ),
         'leave_days': format_days(leave.total_days or len(dates)),
         'leave_status': leave.get_status_display(),
         'approver_name': _approver_name(leave),

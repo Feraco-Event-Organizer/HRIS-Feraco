@@ -16,6 +16,7 @@ import {
   approveLeave,
   formatDays,
   getBalanceSummary,
+  HALF_SESSION_LABEL,
   listLeaveRequests,
   listLeaveTypes,
   rejectLeave,
@@ -77,7 +78,11 @@ function DayChips({ r }: { r: LeaveRequest }) {
             <span className='leading-tight'>
               <span className='block text-sm'>{dt.toLocaleDateString('id-ID', { month: 'short', year: 'numeric' })}</span>
               <span className={cn('block text-sm', d.portion === 'HALF' ? 'text-orange-700 dark:text-orange-300' : 'text-muted-foreground')}>
-                {d.portion === 'HALF' ? 'Setengah hari' : 'Sehari penuh'}
+                {d.portion !== 'HALF'
+                  ? 'Sehari penuh'
+                  : d.session
+                    ? `Setengah hari, ${HALF_SESSION_LABEL[d.session].toLowerCase()}`
+                    : 'Setengah hari'}
               </span>
             </span>
           </div>

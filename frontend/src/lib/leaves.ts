@@ -101,6 +101,13 @@ export type LeaveQuotaAdjustment = {
 };
 
 export type LeaveDayPortion = 'FULL' | 'HALF';
+/** Which half a Half Day covers; '' for Full Day and older Half Day requests. */
+export type LeaveHalfSession = 'MORNING' | 'AFTERNOON' | '';
+
+export const HALF_SESSION_LABEL: Record<Exclude<LeaveHalfSession, ''>, string> = {
+  MORNING: 'Pagi-siang',
+  AFTERNOON: 'Siang-sore'
+};
 
 /** Indonesian decimal label for leave days: 2.5 -> "2,5", 3 -> "3". */
 export function formatDays(value: number | null | undefined): string {
@@ -121,7 +128,7 @@ export type LeaveRequest = {
   /** Actual leave days (explicit picks, or expanded start..end for legacy rows). */
   leave_dates: string[];
   /** Per-day portion: Full Day = 1, Half Day = 0,5. */
-  leave_days: { date: string; portion: LeaveDayPortion }[];
+  leave_days: { date: string; portion: LeaveDayPortion; session?: LeaveHalfSession }[];
   /** e.g. "01 Sep, 02 Sep (½), 05 Sep 2026". */
   leave_dates_display: string;
   total_days: number;
@@ -167,6 +174,7 @@ export type OffTodayItem = {
   start_date: string;
   end_date: string;
   half_day: boolean;
+  half_session?: LeaveHalfSession;
 };
 
 /** Optional dashboard filters: department / position id. */

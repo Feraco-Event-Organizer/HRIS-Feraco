@@ -164,6 +164,10 @@ class LeaveRequest(models.Model):
         span = (self.end_date - self.start_date).days
         return [(self.start_date + timedelta(days=i), 'FULL') for i in range(span + 1)]
 
+    def half_sessions(self):
+        """{date: MORNING/AFTERNOON} for Half Day rows that name a session."""
+        return {d.date: d.half_session for d in self.dates.all() if d.portion == 'HALF' and d.half_session}
+
 
 class LeaveRequestDate(models.Model):
     """One explicitly selected leave day (e.g. 01, 02, 05 Sep).
@@ -175,11 +179,16 @@ class LeaveRequestDate(models.Model):
     FULL = 'FULL'
     HALF = 'HALF'
     PORTION_CHOICES = [(FULL, 'Full Day'), (HALF, 'Half Day')]
+    MORNING = 'MORNING'
+    AFTERNOON = 'AFTERNOON'
+    SESSION_CHOICES = [(MORNING, 'Pagi-siang'), (AFTERNOON, 'Siang-sore')]
 
     leave_request = models.ForeignKey(LeaveRequest, on_delete=models.CASCADE, related_name='dates')
     date = models.DateField()
     # Full Day = 1, Half Day = 0.5 (Cuti Tahunan).
     portion = models.CharField(max_length=4, choices=PORTION_CHOICES, default=FULL)
+    # Which half of a Half Day; blank for Full Day and older Half Day rows.
+    half_session = models.CharField(max_length=10, choices=SESSION_CHOICES, blank=True, default='')
 
     class Meta:
         ordering = ['date']

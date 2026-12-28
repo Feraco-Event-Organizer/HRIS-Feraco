@@ -576,5 +576,6 @@ class WhosOffTodayView(APIView):
                 'start_date': lr.start_date,
                 'end_date': lr.end_date,
                 'half_day': day != 'FULL',
+                'half_session': lr.half_sessions().get(today, '') if day != 'FULL' else '',
             })
         return Response({'date': today, 'results': rows})

@@ -42,16 +42,21 @@ def format_days(value):
     return text.replace('.', ',')
 
 
-def format_leave_dates(dates, half_days=()):
+HALF_SESSION_SHORT = {'MORNING': 'pagi', 'AFTERNOON': 'sore'}
+
+
+def format_leave_dates(dates, half_days=(), sessions=None):
     """Human label for actual leave dates, e.g. '01 Sep, 02 Sep, 05 Sep 2026'.
 
-    Half days are marked '(½)' (e.g. '02 Sep (½)'). Runs of 3+ consecutive
+    Half days are marked '(½)', or '(½ pagi)' / '(½ sore)' when `sessions`
+    ({date: MORNING/AFTERNOON}) names the half. Runs of 3+ consecutive
     FULL days are compressed ('01-05 Sep') so long legacy ranges (maternity)
     stay readable; the year is printed once per year group.
     """
     from datetime import timedelta
 
     half_days = set(half_days)
+    sessions = sessions or {}
     dates = sorted(set(dates))
     if not dates:
         return '-'
@@ -63,7 +68,11 @@ def format_leave_dates(dates, half_days=()):
             runs.append([d])
 
     def day(d):
-        return f'{d.day:02d} {MONTHS_ID[d.month - 1]}' + (' (½)' if d in half_days else '')
+        label = f'{d.day:02d} {MONTHS_ID[d.month - 1]}'
+        if d not in half_days:
+            return label
+        session = HALF_SESSION_SHORT.get(sessions.get(d))
+        return f'{label} (½ {session})' if session else f'{label} (½)'
 
     parts = []
     for run in runs:

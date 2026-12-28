@@ -13,8 +13,10 @@ import {
   createLeaveRequest,
   formatDays,
   getMyBalances,
+  HALF_SESSION_LABEL,
   listLeaveTypes,
   uploadLeaveAttachment,
+  type LeaveHalfSession,
   type LeaveType,
   type MyBalance
 } from '@/lib/leaves';
@@ -27,6 +29,8 @@ import { MultiDateCalendar, formatIsoShort } from './multi-date-calendar';
 // Same as nginx client_max_body_size (deploy/nginx-hris.conf).
 const FILE_MAX_MB = 20;
 const FILE_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png'];
+
+type HalfSession = Exclude<LeaveHalfSession, ''>;
 
 const KINDS = [
   { value: 'LEAVE', label: 'Cuti', hint: 'Libur terencana, memotong kuota sesuai kategori' },
@@ -96,8 +100,9 @@ export function LeaveForm({ redirectTo = '/dashboard/leave' }: { redirectTo?: st
   });
   // Individually picked leave days (non-consecutive allowed).
   const [dates, setDates] = useState<string[]>([]);
-  // Days taken as Half Day (0,5), for categories that allow it.
-  const [halfDays, setHalfDays] = useState<string[]>([]);
+  // Days taken as Half Day (0,5) and which half, for categories that allow it.
+  const [halfSessions, setHalfSessions] = useState<Record<string, HalfSession>>({});
+  const halfDays = Object.keys(halfSessions);
   const [myBalances, setMyBalances] = useState<MyBalance[]>([]);
   const now = new Date();
   const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -162,7 +167,8 @@ export function LeaveForm({ redirectTo = '/dashboard/leave' }: { redirectTo?: st
         leave_type: Number(form.leave_type),
         kind,
         dates,
-        half_days: halfDayAllowed ? halfDays.filter((d) => dates.includes(d)) : [],
+        half_days: effectiveHalf,
+        half_day_sessions: Object.fromEntries(effectiveHalf.map((d) => [d, halfSessions[d]])),
         reason: form.reason,
         // Required. Sent up front so the "pengajuan baru" email already names
         // the file; the binary follows in the upload call below.
@@ -215,8 +221,13 @@ export function LeaveForm({ redirectTo = '/dashboard/leave' }: { redirectTo?: st
     .filter(Boolean)
     .join(', ');
 
-  function togglePortion(d: string) {
-    setHalfDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
+  function setPortion(d: string, value: 'FULL' | HalfSession) {
+    setHalfSessions((prev) => {
+      const next = { ...prev };
+      if (value === 'FULL') delete next[d];
+      else next[d] = value;
+      return next;
+    });
   }
 
   if (loading) {
@@ -340,21 +351,25 @@ export function LeaveForm({ redirectTo = '/dashboard/leave' }: { redirectTo?: st
                 ) : (
                   <>
                     {halfDayAllowed && (
-                      <p className='text-muted-foreground text-xs'>Klik Full/Half pada tiap tanggal (Full Day = 1, Half Day = 0,5).</p>
+                      <p className='text-muted-foreground text-xs'>
+                        Pilih sehari penuh atau setengah hari (pagi-siang / siang-sore) pada tiap tanggal. Setengah hari dihitung 0,5.
+                      </p>
                     )}
                     <div className='flex flex-wrap gap-1.5'>
                       {dates.map((d) => (
                         <span key={d} className='bg-muted flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium'>
                           {formatIsoShort(d)}
                           {halfDayAllowed && (
-                            <button
-                              type='button'
-                              onClick={() => togglePortion(d)}
-                              className='bg-background rounded-full border px-1.5 text-[10px] font-semibold'
-                              aria-label={`Ubah Full/Half Day ${d}`}
+                            <select
+                              value={halfSessions[d] ?? 'FULL'}
+                              onChange={(e) => setPortion(d, e.target.value as 'FULL' | HalfSession)}
+                              className='bg-background focus-visible:ring-ring cursor-pointer rounded-full border px-1.5 py-0.5 text-[11px] font-semibold focus-visible:ring-2 focus-visible:outline-none'
+                              aria-label={`Porsi cuti ${formatIsoShort(d)}`}
                             >
-                              {halfDays.includes(d) ? 'Half' : 'Full'}
-                            </button>
+                              <option value='FULL'>Sehari penuh</option>
+                              <option value='MORNING'>½ {HALF_SESSION_LABEL.MORNING}</option>
+                              <option value='AFTERNOON'>½ {HALF_SESSION_LABEL.AFTERNOON}</option>
+                            </select>
                           )}
                           <button
                             type='button'

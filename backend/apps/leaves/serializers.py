@@ -1,4 +1,5 @@
 import re
+from datetime import date
 
 from django.db.models import Q
 from django.utils import timezone
@@ -194,6 +195,10 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
     dates = serializers.ListField(child=serializers.DateField(), write_only=True, required=False, allow_empty=False)
     # Subset of `dates` taken as Half Day (0.5) — see `supports_half_day`.
     half_days = serializers.ListField(child=serializers.DateField(), write_only=True, required=False)
+    # Optional {date: MORNING/AFTERNOON} naming which half each Half Day covers.
+    half_day_sessions = serializers.DictField(
+        child=serializers.ChoiceField(choices=LeaveRequestDate.SESSION_CHOICES), write_only=True, required=False,
+    )
     total_days = _days_field(read_only=True)
     leave_dates = serializers.SerializerMethodField()
     leave_days = serializers.SerializerMethodField()
@@ -212,7 +217,7 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         model = LeaveRequest
         fields = (
             'id', 'employee', 'employee_name', 'employee_manager_name', 'leave_type', 'leave_type_name', 'leave_type_kind',
-            'start_date', 'end_date', 'dates', 'half_days', 'leave_dates', 'leave_days', 'leave_dates_display',
+            'start_date', 'end_date', 'dates', 'half_days', 'half_day_sessions', 'leave_dates', 'leave_days', 'leave_dates_display',
             'total_days', 'reason', 'attachment_name',
             'attachment_url', 'status', 'submitted_at', 'approved_at', 'rejected_at',
             'approver', 'approver_name', 'rejection_reason', 'created_at', 'updated_at', 'can_decide',
@@ -233,11 +238,17 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         return [d.isoformat() for d in obj.selected_dates()]
 
     def get_leave_days(self, obj):
-        return [{'date': d.isoformat(), 'portion': p} for d, p in obj.selected_days()]
+        sessions = obj.half_sessions()
+        return [
+            {'date': d.isoformat(), 'portion': p, 'session': sessions.get(d, '')}
+            for d, p in obj.selected_days()
+        ]
 
     def get_leave_dates_display(self, obj):
         days = obj.selected_days()
-        return format_leave_dates([d for d, _ in days], [d for d, p in days if p == LeaveRequestDate.HALF])
+        return format_leave_dates(
+            [d for d, _ in days], [d for d, p in days if p == LeaveRequestDate.HALF], obj.half_sessions(),
+        )
 
     def get_employee_manager_name(self, obj):
         mgr = getattr(obj.employee, 'manager', None)
@@ -267,8 +278,9 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         picked = attrs.pop('dates', None)
         half = attrs.pop('half_days', None) or []
+        raw_sessions = attrs.pop('half_day_sessions', None) or {}
         if self.instance is not None:
-            picked, half = None, []  # dates are fixed once submitted
+            picked, half, raw_sessions = None, [], {}  # dates are fixed once submitted
         if picked is not None:
             dupes = sorted({d for d in picked if picked.count(d) > 1})
             if dupes:
@@ -282,6 +294,18 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
                 )
             if not set(half) <= set(picked):
                 raise serializers.ValidationError({'half_days': 'Half Day harus termasuk tanggal yang dipilih.'})
+            sessions = {}
+            for key, session in raw_sessions.items():
+                try:
+                    day = date.fromisoformat(str(key))
+                except ValueError:
+                    raise serializers.ValidationError({'half_day_sessions': f'Tanggal tidak valid: {key}.'})
+                if day not in set(half):
+                    raise serializers.ValidationError(
+                        {'half_day_sessions': 'Pilihan pagi/sore hanya untuk tanggal Half Day.'}
+                    )
+                sessions[day] = session
+            attrs['_sessions'] = sessions
             attrs['start_date'] = picked[0]
             attrs['end_date'] = picked[-1]
             attrs['_dates'] = picked
@@ -421,6 +445,7 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         picked = validated_data.pop('_dates', None)
         half = set(validated_data.pop('_half', []))
+        sessions = validated_data.pop('_sessions', {})
         validated_data.setdefault('status', 'PENDING')
         validated_data.setdefault('total_days', compute_total_days(validated_data['start_date'], validated_data['end_date']))
         obj = super().create(validated_data)
@@ -429,6 +454,7 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
                 LeaveRequestDate(
                     leave_request=obj, date=d,
                     portion=LeaveRequestDate.HALF if d in half else LeaveRequestDate.FULL,
+                    half_session=sessions.get(d, '') if d in half else '',
                 )
                 for d in picked
             ])

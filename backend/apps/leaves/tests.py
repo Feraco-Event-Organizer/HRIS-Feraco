@@ -1095,7 +1095,7 @@ class LeaveQuotaHalfDayAdjustmentTests(TestCase):
         res = self._submit(dates=['2026-09-01'])
         self.assertEqual(res.status_code, 201, res.data)
         self.assertEqual(res.data['total_days'], 1)
-        self.assertEqual(res.data['leave_days'], [{'date': '2026-09-01', 'portion': 'FULL'}])
+        self.assertEqual(res.data['leave_days'], [{'date': '2026-09-01', 'portion': 'FULL', 'session': ''}])
 
     def test_half_day_counts_half(self):
         res = self._submit(dates=['2026-09-01'], half_days=['2026-09-01'])
@@ -1123,6 +1123,27 @@ class LeaveQuotaHalfDayAdjustmentTests(TestCase):
         res = self._submit(leave_type=self.special.id, dates=['2026-09-01'], half_days=['2026-09-01'])
         self.assertEqual(res.status_code, 400)
         self.assertIn('tidak tersedia', str(res.data['half_days']))
+
+    def test_half_day_session_morning_or_afternoon(self):
+        res = self._submit(
+            dates=['2026-09-01', '2026-09-02', '2026-09-03'], half_days=['2026-09-01', '2026-09-03'],
+            half_day_sessions={'2026-09-01': 'MORNING', '2026-09-03': 'AFTERNOON'},
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data['total_days'], 2)
+        self.assertEqual([d['session'] for d in res.data['leave_days']], ['MORNING', '', 'AFTERNOON'])
+        self.assertEqual(res.data['leave_dates_display'], '01 Sep (½ pagi), 02 Sep, 03 Sep (½ sore) 2026')
+
+    def test_half_day_session_rules(self):
+        # Session only for a Half Day date, and only MORNING/AFTERNOON.
+        res = self._submit(dates=['2026-09-01'], half_day_sessions={'2026-09-01': 'MORNING'})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('half_day_sessions', res.data)
+        res = self._submit(
+            dates=['2026-09-01'], half_days=['2026-09-01'], half_day_sessions={'2026-09-01': 'NIGHT'},
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('half_day_sessions', res.data)
 
     def test_half_day_for_category_deducting_annual(self):
         emergency = LeaveType.objects.create(name='Emergency Leave', code='EMERGENCY', deducts_from=self.annual)
@@ -1751,7 +1772,7 @@ class WhosOffTodayTests(TestCase):
         day = timedelta(days=1)
         leave(emp('W1', 'Ani'), annual, self.today - day, self.today + day)
         half = leave(emp('W2', 'Budi'), sick, self.today, self.today)
-        LeaveRequestDate.objects.create(leave_request=half, date=self.today, portion='HALF')
+        LeaveRequestDate.objects.create(leave_request=half, date=self.today, portion='HALF', half_session='AFTERNOON')
         leave(emp('W3', 'Citra'), family, self.today, self.today)
         leave(emp('W4', 'Pending'), annual, self.today, self.today, status='PENDING')
         leave(emp('W5', 'Kemarin'), annual, self.today - day, self.today - day)
@@ -1769,6 +1790,7 @@ class WhosOffTodayTests(TestCase):
         self.assertEqual([r['employee_name'] for r in rows], ['Ani', 'Budi', 'Citra'])
         self.assertEqual([r['category'] for r in rows], ['ANNUAL', 'SICK', 'OTHER'])
         self.assertEqual([r['half_day'] for r in rows], [False, True, False])
+        self.assertEqual([r['half_session'] for r in rows], ['', 'AFTERNOON', ''])
         self.assertEqual(rows[0]['department_name'], 'Sales')
         self.assertNotIn('reason', rows[0])
 
