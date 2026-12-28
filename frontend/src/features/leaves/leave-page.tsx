@@ -65,6 +65,8 @@ export function LeavePage() {
   const fType = searchParams.get('leave_type') ?? '';
   const fKind = searchParams.get('kind') ?? '';
   const fEmployee = searchParams.get('employee') ?? '';
+  const fDateFrom = searchParams.get('date_from') ?? '';
+  const fDateTo = searchParams.get('date_to') ?? '';
   const tabParam = searchParams.get('tab');
 
   function setFilter(key: string, value: string) {
@@ -134,12 +136,16 @@ export function LeavePage() {
     if (fKind) params.leave_type__kind = fKind;
     if (fType) params.leave_type = fType;
     if (fEmployee) params.employee = fEmployee;
+    // An inverted range is shown as an inline hint instead of a failed request.
+    const validRange = !fDateFrom || !fDateTo || fDateFrom <= fDateTo;
+    if (fDateFrom && validRange) params.date_from = fDateFrom;
+    if (fDateTo && validRange) params.date_to = fDateTo;
     const [t, r] = await Promise.all([listLeaveTypes(), listLeaveRequests(params)]);
     setTypes(t);
     setRequests(r);
     setLoading(false);
     setInitialized(true);
-  }, [fStatus, fType, fKind, fEmployee]);
+  }, [fStatus, fType, fKind, fEmployee, fDateFrom, fDateTo]);
 
   useEffect(() => {
     load();
@@ -235,7 +241,8 @@ export function LeavePage() {
   }
 
   const tab: Tab = isAdmin && (tabParam === 'quota' || tabParam === 'categories') ? tabParam : 'requests';
-  const activeFilters = [fStatus, fKind, fType, fEmployee].filter(Boolean).length;
+  const activeFilters = [fStatus, fKind, fType, fEmployee, fDateFrom, fDateTo].filter(Boolean).length;
+  const dateRangeInvalid = !!fDateFrom && !!fDateTo && fDateTo < fDateFrom;
   const pendingCount = requests.filter((r) => r.status === 'PENDING').length;
 
   function setTab(next: Tab) {
@@ -244,7 +251,7 @@ export function LeavePage() {
 
   function resetFilters() {
     const params = new URLSearchParams(searchParams);
-    for (const k of ['status', 'kind', 'leave_type', 'employee']) params.delete(k);
+    for (const k of ['status', 'kind', 'leave_type', 'employee', 'date_from', 'date_to']) params.delete(k);
     router.replace(`/dashboard/leave${params.size ? `?${params}` : ''}`);
   }
 
@@ -317,6 +324,9 @@ export function LeavePage() {
               <CardTitle>{isApprover ? 'Semua Pengajuan' : 'Pengajuan Saya'}</CardTitle>
               <CardDescription>
                 {requests.length} pengajuan{activeFilters > 0 ? ' sesuai filter' : ''}
+                {dateRangeInvalid && (
+                  <span className='text-destructive block'>Tanggal akhir sebelum tanggal awal, filter tanggal tidak dipakai.</span>
+                )}
               </CardDescription>
             </div>
             <div className='flex flex-wrap items-center gap-2'>
@@ -365,6 +375,30 @@ export function LeavePage() {
                   ))}
                 </select>
               )}
+              <div className='flex items-center gap-1.5'>
+                <label htmlFor='leave-date-from' className='text-muted-foreground text-sm'>
+                  Tanggal
+                </label>
+                <input
+                  id='leave-date-from'
+                  type='date'
+                  className={cn(SELECT, 'cursor-pointer')}
+                  value={fDateFrom}
+                  max={fDateTo || undefined}
+                  onChange={(e) => setFilter('date_from', e.target.value)}
+                />
+                <label htmlFor='leave-date-to' className='text-muted-foreground text-sm'>
+                  s/d
+                </label>
+                <input
+                  id='leave-date-to'
+                  type='date'
+                  className={cn(SELECT, 'cursor-pointer')}
+                  value={fDateTo}
+                  min={fDateFrom || undefined}
+                  onChange={(e) => setFilter('date_to', e.target.value)}
+                />
+              </div>
               {activeFilters > 0 && (
                 <Button variant='ghost' size='sm' onClick={resetFilters}>
                   <Icons.close className='size-4' />

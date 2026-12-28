@@ -1810,3 +1810,50 @@ class WhosOffTodayTests(TestCase):
         self.assertEqual(names(f'?department={ops.id}'), ['Ani'])
         self.assertEqual(names(f'?position={pos.id}'), ['Ani'])
         self.assertEqual(names('?department=abc'), ['Ani', 'Budi', 'Citra'])
+
+
+class LeaveRequestDateFilterTests(TestCase):
+    """?date_from=&date_to= on the request list matches actual leave days."""
+
+    def setUp(self):
+        from .models import LeaveRequestDate
+
+        self.hr = make_user('HR_STAFF', 'hr-filter@test.com')
+        emp = Employee.objects.create(employee_id='F001', full_name='Filter', employment_status='ACTIVE')
+        lt = LeaveType.objects.create(name='Annual Leave', code='ANNUAL', default_quota=12)
+
+        def leave(start, end, days=()):
+            lr = LeaveRequest.objects.create(employee=emp, leave_type=lt, start_date=start, end_date=end,
+                                             status='APPROVED', reason='x', total_days=1)
+            for d in days:
+                LeaveRequestDate.objects.create(leave_request=lr, date=d)
+            return lr
+
+        # Picked 23 Dec + 29 Dec: spans 26 Dec but does not include it.
+        self.split = leave(date(2026, 12, 23), date(2026, 12, 29), [date(2026, 12, 23), date(2026, 12, 29)])
+        self.january = leave(date(2027, 1, 4), date(2027, 1, 4), [date(2027, 1, 4)])
+        # Legacy request without day rows: inclusive range.
+        self.legacy = leave(date(2026, 12, 24), date(2026, 12, 27))
+
+    def _ids(self, **params):
+        self.client.force_login(self.hr)
+        res = self.client.get(reverse('leave-request-list'), params)
+        self.assertEqual(res.status_code, 200, res.content)
+        rows = res.json()
+        rows = rows['results'] if isinstance(rows, dict) else rows
+        return sorted(r['id'] for r in rows)
+
+    def test_matches_picked_days_not_span(self):
+        self.assertEqual(self._ids(date_from='2026-12-26', date_to='2026-12-26'), [self.legacy.id])
+        self.assertEqual(self._ids(date_from='2026-12-29', date_to='2026-12-31'), [self.split.id])
+
+    def test_open_ended_bounds(self):
+        self.assertEqual(self._ids(date_from='2027-01-01'), [self.january.id])
+        self.assertEqual(self._ids(date_to='2026-12-24'), sorted([self.split.id, self.legacy.id]))
+        self.assertEqual(len(self._ids()), 3)
+
+    def test_invalid_range_rejected(self):
+        self.client.force_login(self.hr)
+        url = reverse('leave-request-list')
+        self.assertEqual(self.client.get(url, {'date_from': '26-12-2026'}).status_code, 400)
+        self.assertEqual(self.client.get(url, {'date_from': '2026-12-31', 'date_to': '2026-12-01'}).status_code, 400)

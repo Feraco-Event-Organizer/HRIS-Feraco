@@ -12,7 +12,7 @@ from apps.audit.services import log_event
 from apps.personnel.permissions import _role
 from apps.personnel.storage import is_configured, upload_bytes
 
-from .models import LeaveBalance, LeaveNotification, LeaveQuotaAdjustment, LeaveRequest, LeaveType
+from .models import LeaveBalance, LeaveNotification, LeaveQuotaAdjustment, LeaveRequest, LeaveRequestDate, LeaveType
 from .permissions import (
     LEAVE_ADMIN_ROLES,
     IsLeaveAdmin,
@@ -250,6 +250,8 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        if self.action == 'list':
+            qs = self._filter_leave_dates(qs)
         role = _role(self.request.user)
         employee = _employee_for(self.request.user)
         if role in LEAVE_ADMIN_ROLES:
@@ -262,6 +264,39 @@ class LeaveRequestViewSet(viewsets.ModelViewSet):
             scope = team_scope_ids(self.request.user) | {employee.id}
             return qs.filter(employee_id__in=scope)
         return qs.filter(employee_id=employee.id)
+
+    def _filter_leave_dates(self, qs):
+        """?date_from=&date_to= (inclusive, either optional): requests with at
+        least one leave day in the range. Picked days count, not the
+        start..end span; legacy requests without day rows use the span."""
+        from datetime import date
+
+        from django.db.models import Exists, OuterRef
+        from rest_framework.exceptions import ValidationError
+
+        bounds = {}
+        for param in ('date_from', 'date_to'):
+            raw = (self.request.query_params.get(param) or '').strip()
+            if raw:
+                try:
+                    bounds[param] = date.fromisoformat(raw)
+                except ValueError:
+                    raise ValidationError({param: 'Format tanggal harus YYYY-MM-DD.'})
+        if not bounds:
+            return qs
+        lo, hi = bounds.get('date_from'), bounds.get('date_to')
+        if lo and hi and hi < lo:
+            raise ValidationError({'date_to': 'Tanggal akhir tidak boleh sebelum tanggal awal.'})
+        day_filter, span = {}, Q()
+        if lo:
+            day_filter['date__gte'] = lo
+            span &= Q(end_date__gte=lo)
+        if hi:
+            day_filter['date__lte'] = hi
+            span &= Q(start_date__lte=hi)
+        days = LeaveRequestDate.objects.filter(leave_request=OuterRef('pk'))
+        qs = qs.annotate(_has_days=Exists(days), _day_in_range=Exists(days.filter(**day_filter)))
+        return qs.filter(Q(_day_in_range=True) | (Q(_has_days=False) & span))
 
     def perform_create(self, serializer):
         # General Manager only approves/monitors; every other role with a
