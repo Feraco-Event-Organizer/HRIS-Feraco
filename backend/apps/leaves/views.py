@@ -596,7 +596,8 @@ class WhosOffTodayView(APIView):
                 qs = qs.filter(**{f'employee__{param}_id': int(value)})
         rows = []
         for lr in qs:
-            day = next((portion for d, portion in lr.selected_days() if d == today), None)
+            days = lr.selected_days()
+            day = next((portion for d, portion in days if d == today), None)
             if day is None:  # non-consecutive request that skips today
                 continue
             emp = lr.employee
@@ -610,6 +611,8 @@ class WhosOffTodayView(APIView):
                 'category': _OFF_TODAY_CATEGORY.get(lr.leave_type.code, 'OTHER'),
                 'start_date': lr.start_date,
                 'end_date': lr.end_date,
+                # Actual picked days: start..end may skip days (17, 22, 29 Des).
+                'leave_dates': [d.isoformat() for d, _ in days],
                 'half_day': day != 'FULL',
                 'half_session': lr.half_sessions().get(today, '') if day != 'FULL' else '',
             })

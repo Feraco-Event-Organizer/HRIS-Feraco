@@ -1791,6 +1791,10 @@ class WhosOffTodayTests(TestCase):
         self.assertEqual([r['category'] for r in rows], ['ANNUAL', 'SICK', 'OTHER'])
         self.assertEqual([r['half_day'] for r in rows], [False, True, False])
         self.assertEqual([r['half_session'] for r in rows], ['', 'AFTERNOON', ''])
+        from datetime import timedelta
+
+        day = timedelta(days=1)
+        self.assertEqual(rows[0]['leave_dates'], [(self.today + i * day).isoformat() for i in (-1, 0, 1)])
         self.assertEqual(rows[0]['department_name'], 'Sales')
         self.assertNotIn('reason', rows[0])
 

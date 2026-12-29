@@ -31,20 +31,44 @@ function fmtDay(d: Date, withMonth = true): string {
   return withMonth ? d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) : String(d.getDate());
 }
 
-/** "27 – 29 Okt", "29 Okt – 2 Nov" or "29 Okt". */
-function dateRange(item: OffTodayItem): string {
-  const s = parse(item.start_date);
-  const e = parse(item.end_date);
-  if (item.start_date === item.end_date) return fmtDay(s);
-  return `${fmtDay(s, s.getMonth() !== e.getMonth())} – ${fmtDay(e)}`;
+function toIso(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** "Hari terakhir" when the leave ends today, else the next weekday after it. */
+/** Picked leave days; older payloads without them fall back to start..end. */
+function leaveDays(item: OffTodayItem): string[] {
+  if (item.leave_dates?.length) return [...item.leave_dates].sort();
+  const days: string[] = [];
+  for (const d = parse(item.start_date); toIso(d) <= item.end_date; d.setDate(d.getDate() + 1)) days.push(toIso(d));
+  return days;
+}
+
+/** "27 – 29 Okt", "29 Okt – 2 Nov", "29 Okt", or picked days "17, 22, 29 Des". */
+function dateRange(item: OffTodayItem): string {
+  const days = leaveDays(item);
+  const first = parse(days[0] ?? item.start_date);
+  const last = parse(days[days.length - 1] ?? item.end_date);
+  if (days.length <= 1) return fmtDay(first);
+  const span = Math.round((last.getTime() - first.getTime()) / 86_400_000) + 1;
+  if (span === days.length) return `${fmtDay(first, first.getMonth() !== last.getMonth())} – ${fmtDay(last)}`;
+  // Non-consecutive: list the days, month name once per month.
+  return days
+    .map((iso, i) => {
+      const d = parse(iso);
+      const next = days[i + 1] ? parse(days[i + 1]) : null;
+      return fmtDay(d, !next || next.getMonth() !== d.getMonth());
+    })
+    .join(', ');
+}
+
+/** "Hari terakhir" on the last leave day, else the next weekday that is not a leave day. */
 function returnLabel(item: OffTodayItem, today: string): string {
-  if (item.end_date <= today) return 'Hari terakhir';
-  const d = parse(item.end_date);
+  const days = leaveDays(item);
+  if ((days[days.length - 1] ?? item.end_date) <= today) return 'Hari terakhir';
+  const off = new Set(days);
+  const d = parse(today);
   do d.setDate(d.getDate() + 1);
-  while (d.getDay() === 0 || d.getDay() === 6);
+  while (d.getDay() === 0 || d.getDay() === 6 || off.has(toIso(d)));
   return `Kembali ${fmtDay(d)}`;
 }
 
@@ -224,7 +248,7 @@ export function WhosOffToday({
                       {item.department_name || '-'} · {item.leave_type_name}
                     </p>
                   </div>
-                  <div className='shrink-0 text-right'>
+                  <div className='max-w-[50%] shrink-0 text-right'>
                     <p className='text-sm font-medium tabular-nums'>{dateRange(item)}</p>
                     <p className='text-muted-foreground text-xs'>
                       {item.half_day

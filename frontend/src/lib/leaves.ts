@@ -173,6 +173,8 @@ export type OffTodayItem = {
   category: OffTodayCategory;
   start_date: string;
   end_date: string;
+  /** Actual leave days (ISO); start..end may skip days. */
+  leave_dates?: string[];
   half_day: boolean;
   half_session?: LeaveHalfSession;
 };
