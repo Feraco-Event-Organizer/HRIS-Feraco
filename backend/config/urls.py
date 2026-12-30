@@ -1,6 +1,8 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from apps.leaves.integrations import CrmTimeOffView
+
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/auth/', include('apps.accounts.urls')),
@@ -15,4 +17,5 @@ urlpatterns = [
     path('api/audit/', include('apps.audit.urls')),
     path('api/notifications/', include('apps.notifications.urls')),
     path('api/kms/', include('apps.kms.urls')),
+    path('api/integrations/crm/time-off/', CrmTimeOffView.as_view(), name='crm-time-off'),
 ]

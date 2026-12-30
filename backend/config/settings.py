@@ -226,6 +226,9 @@ PASSWORD_RESET_LIMIT = int(os.environ.get('PASSWORD_RESET_LIMIT', '3'))
 PASSWORD_RESET_IP_LIMIT = int(os.environ.get('PASSWORD_RESET_IP_LIMIT', '10'))
 PASSWORD_RESET_WINDOW_MINUTES = int(os.environ.get('PASSWORD_RESET_WINDOW_MINUTES', '15'))
 
+# Sales CRM (apps.leaves.integrations): shared key, 32+ characters. Empty = endpoint off.
+CRM_INTEGRATION_KEY = os.environ.get('CRM_INTEGRATION_KEY', '').strip()
+
 # Email (freelance task reminders). Console backend prints to stderr in dev;
 # set EMAIL_BACKEND=smtp + SMTP_* in production env to actually deliver.
 EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
