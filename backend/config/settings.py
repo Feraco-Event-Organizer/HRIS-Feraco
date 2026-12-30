@@ -219,6 +219,13 @@ HRIS_PUBLIC_URL = (
 LOGIN_FAILURE_LIMIT = int(os.environ.get('LOGIN_FAILURE_LIMIT', '5'))
 LOGIN_FAILURE_WINDOW_MINUTES = int(os.environ.get('LOGIN_FAILURE_WINDOW_MINUTES', '15'))
 
+# Lupa password (apps.accounts.password_reset): link lifetime in seconds and
+# how many links per account / per IP within the window.
+PASSWORD_RESET_TIMEOUT = int(os.environ.get('PASSWORD_RESET_TIMEOUT', '3600'))
+PASSWORD_RESET_LIMIT = int(os.environ.get('PASSWORD_RESET_LIMIT', '3'))
+PASSWORD_RESET_IP_LIMIT = int(os.environ.get('PASSWORD_RESET_IP_LIMIT', '10'))
+PASSWORD_RESET_WINDOW_MINUTES = int(os.environ.get('PASSWORD_RESET_WINDOW_MINUTES', '15'))
+
 # Email (freelance task reminders). Console backend prints to stderr in dev;
 # set EMAIL_BACKEND=smtp + SMTP_* in production env to actually deliver.
 EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')

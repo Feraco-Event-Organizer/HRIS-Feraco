@@ -247,7 +247,8 @@ export const DELIVERY_EVENT_LABELS: Record<string, string> = {
   PROFILE_CHANGE_APPROVED: 'Perubahan Data — Disetujui',
   PROFILE_CHANGE_REJECTED: 'Perubahan Data — Ditolak',
   PROFILE_SECURITY: 'Perubahan Data — Pemberitahuan Keamanan (email)',
-  ANNOUNCEMENT: 'Pengumuman'
+  ANNOUNCEMENT: 'Pengumuman',
+  PASSWORD_RESET: 'Akun - Link Reset Password (email, isi tidak disimpan)'
 };
 
 /** Every event recorded in the delivery log (filter dropdown order). */

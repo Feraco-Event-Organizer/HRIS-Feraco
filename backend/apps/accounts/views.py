@@ -63,6 +63,67 @@ class LoginView(APIView):
         return response
 
 
+class PasswordResetRequestView(APIView):
+    """Lupa password: email a one-time link. Same answer for every email."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        from . import password_reset, throttle
+
+        email = str(request.data.get('email') or '').strip()
+        outcome = password_reset.request_reset(email, ip=throttle.client_ip(request))
+        if outcome not in ('unknown',):
+            log_event(request, 'update', description=f'Password reset requested for {email.lower()}: {outcome}')
+        return Response({'detail': password_reset.REQUEST_MESSAGE})
+
+
+class PasswordResetValidateView(APIView):
+    """Check a reset link before showing the new-password form."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        from . import password_reset
+
+        if password_reset.user_from_link(request.data.get('uid'), request.data.get('token')) is None:
+            return Response({'detail': password_reset.INVALID_LINK_MESSAGE}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({'valid': True})
+
+
+class PasswordResetConfirmView(APIView):
+    """Set the new password from a valid link. Other sessions are logged out
+    (the session auth hash changes with the password) and the link dies."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        from rest_framework.exceptions import ValidationError
+
+        from . import password_reset, throttle
+        from .serializers import check_new_password
+
+        user = password_reset.user_from_link(request.data.get('uid'), request.data.get('token'))
+        if user is None:
+            return Response({'detail': password_reset.INVALID_LINK_MESSAGE}, status=status.HTTP_400_BAD_REQUEST)
+        password = str(request.data.get('password') or '')
+        if not password:
+            return Response({'password': ['Password baru wajib diisi.']}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            check_new_password(password, user)
+        except ValidationError as exc:
+            return Response({'password': exc.detail}, status=status.HTTP_400_BAD_REQUEST)
+        user.set_password(password)
+        user.save(update_fields=['password'])
+        throttle.clear_failures(user.email.lower())
+        log_event(request, 'update', user=user, obj=user, description=f'User {user.username} reset password via email link')
+        password_reset.notify_password_changed(user)
+        return Response({'detail': 'Password berhasil diubah. Silakan login dengan password baru.'})
+
+
 class LogoutView(APIView):
     def post(self, request):
         log_event(request, 'logout', user=request.user)

@@ -331,6 +331,44 @@ def _queue_email(event_key: str, event: str, email: str, subject: str, body: str
     return 'queued'
 
 
+def send_secret_email(event_key: str, event: str, email: str, subject: str, body: str):
+    """Email that carries a secret (password reset link).
+
+    Sent off the request thread like `_queue_email`, and SENT/FAILED is still
+    logged, but the content is never stored: HR must not be able to read or
+    resend the link from the delivery log (body stays empty -> not resendable).
+    """
+    email = (email or '').strip()
+    if not email or '@' not in email:
+        return 'skipped'
+
+    def deliver():
+        try:
+            _smtp_send(email, subject, body)
+            status, detail = 'SENT', ''
+        except Exception as exc:
+            status, detail = 'FAILED', str(exc)[:2000]
+        NotificationDeliveryLog.objects.create(
+            key=f'{event_key}:email:{email}'[:255], channel='EMAIL', event=event,
+            recipient_email=email, subject=subject[:255], status=status, detail=detail,
+        )
+        return 'sent' if status == 'SENT' else 'failed'
+
+    if not _email_async():
+        return deliver()
+
+    def run():
+        try:
+            deliver()
+        except Exception:
+            pass
+        finally:
+            close_old_connections()
+
+    transaction.on_commit(lambda: _EMAIL_POOL.submit(run))
+    return 'queued'
+
+
 # ---------------------------------------------------------------------------
 # Leave workflow (called from leaves views; never raises into the request)
 # ---------------------------------------------------------------------------

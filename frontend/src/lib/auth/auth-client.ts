@@ -145,3 +145,33 @@ export async function updateSelfAccount(data: {
   }
   return res.json();
 }
+
+/** Lupa password: always resolves with the server's neutral message (never says whether the email exists). */
+export async function requestPasswordReset(email: string): Promise<string> {
+  const res = await authFetch(AUTH_ENDPOINTS.passwordReset, { method: 'POST', body: JSON.stringify({ email }) });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(accountErrorMessage(payload) || `Gagal mengirim permintaan (HTTP ${res.status}).`);
+  return String(payload.detail ?? '');
+}
+
+/** Resolves when the reset link is still valid; throws with the reason otherwise. */
+export async function validatePasswordResetLink(uid: string, token: string): Promise<void> {
+  const res = await authFetch(AUTH_ENDPOINTS.passwordResetValidate, {
+    method: 'POST',
+    body: JSON.stringify({ uid, token })
+  });
+  if (!res.ok) {
+    const payload = await res.json().catch(() => ({}));
+    throw new Error(accountErrorMessage(payload) || 'Link reset password tidak valid.');
+  }
+}
+
+export async function confirmPasswordReset(uid: string, token: string, password: string): Promise<string> {
+  const res = await authFetch(AUTH_ENDPOINTS.passwordResetConfirm, {
+    method: 'POST',
+    body: JSON.stringify({ uid, token, password })
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(accountErrorMessage(payload) || `Gagal menyimpan password (HTTP ${res.status}).`);
+  return String(payload.detail ?? '');
+}

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-provider';
 import { consumeSessionExpired, SESSION_EXPIRED_MESSAGE } from '@/lib/session-events';
@@ -120,6 +121,12 @@ export function LoginForm() {
             Remember me
           </Label>
         </div>
+        <Link
+          href='/forgot-password'
+          className='text-muted-foreground hover:text-foreground text-sm underline-offset-4 hover:underline'
+        >
+          Lupa password?
+        </Link>
       </div>
 
       <Button type='submit' className='w-full' disabled={isLoading}>

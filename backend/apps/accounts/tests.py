@@ -1,7 +1,7 @@
 from io import StringIO
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .models import Role
@@ -589,3 +589,102 @@ class EmployeeContractDocumentSelfServiceTests(TestCase):
     def test_contract_without_document_404(self):
         res, _ = self._get(self.no_doc)
         self.assertEqual(res.status_code, 404)
+
+
+@override_settings(HRIS_PUBLIC_URL='https://hris.example.test', PASSWORD_RESET_LIMIT=3, PASSWORD_RESET_IP_LIMIT=10)
+class PasswordResetTests(TestCase):
+    """Lupa password: same answer for every email, one-time link, link never stored."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        role, _ = Role.objects.get_or_create(key='EMPLOYEE', defaults={'name': 'Employee'})
+        self.user = User.objects.create_user(username='lupa@feraco.id', email='lupa@feraco.id', password='Lama#2026x')
+        self.user.role = role
+        self.user.save()
+
+    def _request(self, email, ip='10.0.0.9'):
+        return self.client.post(reverse('password-reset'), {'email': email},
+                                content_type='application/json', HTTP_X_REAL_IP=ip)
+
+    def _link_parts(self):
+        from urllib.parse import parse_qs, urlparse
+
+        from django.core import mail
+
+        body = mail.outbox[-1].body
+        url = next(line for line in body.splitlines() if line.startswith('https://hris.example.test/reset-password?'))
+        qs = parse_qs(urlparse(url).query)
+        return qs['uid'][0], qs['token'][0]
+
+    def _confirm(self, uid, token, password):
+        return self.client.post(reverse('password-reset-confirm'), {'uid': uid, 'token': token, 'password': password},
+                                content_type='application/json')
+
+    def test_same_answer_for_known_and_unknown_email(self):
+        from django.core import mail
+
+        known = self._request('LUPA@feraco.id')
+        unknown = self._request('tidak-ada@feraco.id')
+        self.assertEqual(known.status_code, 200)
+        self.assertEqual(unknown.status_code, 200)
+        self.assertEqual(known.data, unknown.data)
+        self.assertEqual([m.to for m in mail.outbox], [['lupa@feraco.id']])
+
+    def test_link_is_not_stored_and_not_resendable(self):
+        from apps.notifications.models import NotificationDeliveryLog
+        from apps.notifications.services import can_resend
+
+        self._request('lupa@feraco.id')
+        uid, token = self._link_parts()
+        log = NotificationDeliveryLog.objects.get(event='PASSWORD_RESET')
+        self.assertEqual(log.status, 'SENT')
+        self.assertEqual((log.body, log.html_body), ('', ''))
+        self.assertNotIn(token, log.key + log.subject + log.detail)
+        self.assertFalse(can_resend(log))
+
+    def test_reset_changes_password_once_and_logs_out_other_sessions(self):
+        from django.core import mail
+
+        other = self.client_class()
+        other.force_login(self.user)
+        self._request('lupa@feraco.id')
+        uid, token = self._link_parts()
+        self.assertEqual(self.client.post(reverse('password-reset-validate'), {'uid': uid, 'token': token},
+                                          content_type='application/json').status_code, 200)
+        res = self._confirm(uid, token, 'Baru#2026xyz')
+        self.assertEqual(res.status_code, 200, res.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('Baru#2026xyz'))
+        # Security notice to the account email.
+        self.assertIn('telah diubah', mail.outbox[-1].subject)
+        # The link works once.
+        self.assertEqual(self._confirm(uid, token, 'Lagi#2026xyz').status_code, 400)
+        # Existing sessions are no longer valid.
+        self.assertIn(other.get(reverse('me')).status_code, (401, 403))
+
+    def test_invalid_link_and_weak_password(self):
+        self.assertEqual(self._confirm('xx', 'yy', 'Baru#2026xyz').status_code, 400)
+        self._request('lupa@feraco.id')
+        uid, token = self._link_parts()
+        res = self._confirm(uid, token, '123')
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('password', res.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('Lama#2026x'))
+
+    def test_inactive_account_gets_nothing(self):
+        from django.core import mail
+
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(self._request('lupa@feraco.id').status_code, 200)
+        self.assertEqual(mail.outbox, [])
+
+    def test_limit_per_account(self):
+        from django.core import mail
+
+        for _ in range(5):
+            self.assertEqual(self._request('lupa@feraco.id').status_code, 200)
+        self.assertEqual(len(mail.outbox), 3)

@@ -25,6 +25,7 @@ class Notification(models.Model):
         ('PROFILE_CHANGE_REJECTED', 'Perubahan Data - Ditolak'),
         ('PROFILE_SECURITY', 'Perubahan Data - Pemberitahuan Keamanan'),
         ('ANNOUNCEMENT', 'Pengumuman'),
+        ('PASSWORD_RESET', 'Akun - Reset Password'),
     ]
 
     recipient = models.ForeignKey(
